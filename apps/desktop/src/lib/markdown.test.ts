@@ -30,6 +30,7 @@ const note = (over: Partial<NoteMeta>): NoteMeta => ({
   folderId: null,
   pinned: false,
   inInbox: false,
+  order: null,
   createdAt: 0,
   updatedAt: 0,
   deletedAt: null,
@@ -58,13 +59,15 @@ describe("markdown export", () => {
 
   it("puts notes in folder directories and skips trashed notes", () => {
     const folders: Folder[] = [
-      { id: "f", name: "Work", parentId: null, createdAt: 0, deletedAt: null },
+      { id: "f", name: "Work", parentId: null, order: null, createdAt: 0, deletedAt: null },
+      { id: "g", name: "Q3/Q4", parentId: "f", order: null, createdAt: 0, deletedAt: null },
     ];
     const files = workspaceExportFiles(
       [
         note({ id: "a", title: "Plan", folderId: "f" }),
         note({ id: "b", title: "Loose", folderId: "gone" }),
         note({ id: "c", title: "Old", deletedAt: 1 }),
+        note({ id: "d", title: "Deep", folderId: "g" }),
       ],
       folders,
       new Map([["a", fixture]]),
@@ -73,6 +76,7 @@ describe("markdown export", () => {
     expect(files.map((f) => f.path)).toEqual([
       "notetice export/Work/Plan.md",
       "notetice export/Loose.md",
+      "notetice export/Work/Q3-Q4/Deep.md",
     ]);
   });
 

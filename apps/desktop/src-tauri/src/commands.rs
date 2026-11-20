@@ -4,7 +4,9 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use notetice_core::export::ExportFile;
-use notetice_core::{Attachment, Folder, NoteFilter, NoteMeta, NotePatch, SearchHit, Workspace};
+use notetice_core::{
+    Attachment, Folder, NoteFilter, NoteMeta, NotePatch, Position, SearchHit, Workspace,
+};
 use serde::{Deserialize, Serialize};
 use tauri::ipc::{InvokeBody, Request, Response};
 use tauri::{AppHandle, Emitter, State};
@@ -188,10 +190,11 @@ pub async fn create_folder(
     state: State<'_, AppState>,
     workspace_id: Uuid,
     name: String,
+    parent_id: Option<Uuid>,
 ) -> CmdResult<Folder> {
     let folder = state
         .store()
-        .create_folder(workspace_id, name.trim(), None)?;
+        .create_folder(workspace_id, name.trim(), parent_id)?;
     notes_changed(&app, workspace_id);
     Ok(folder)
 }
@@ -221,6 +224,47 @@ pub async fn delete_folder(
     state.store().delete_folder(workspace_id, folder_id)?;
     notes_changed(&app, workspace_id);
     Ok(())
+}
+
+#[tauri::command]
+pub async fn move_folder(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    workspace_id: Uuid,
+    folder_id: Uuid,
+    parent_id: Option<Uuid>,
+    position: Position,
+) -> CmdResult<()> {
+    state
+        .store()
+        .move_folder(workspace_id, folder_id, parent_id, position)?;
+    notes_changed(&app, workspace_id);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn move_note(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    note_id: Uuid,
+    folder_id: Option<Uuid>,
+    position: Position,
+) -> CmdResult<NoteMeta> {
+    let note = state.store().move_note(note_id, folder_id, position)?;
+    notes_changed(&app, note.workspace_id);
+    Ok(note)
+}
+
+#[tauri::command]
+pub async fn duplicate_note(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    note_id: Uuid,
+    folder_id: Option<Uuid>,
+) -> CmdResult<NoteMeta> {
+    let note = state.store().duplicate_note(note_id, folder_id)?;
+    notes_changed(&app, note.workspace_id);
+    Ok(note)
 }
 
 #[tauri::command]

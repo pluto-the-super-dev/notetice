@@ -6,10 +6,13 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 
 import {
   applyLocalUpdate,
+  createFolder,
   createNote,
   DOC_ID_HEADER,
   getAppInfo,
   loadDoc,
+  moveFolder,
+  moveNote,
   splitSnippet,
   updateNoteMeta,
 } from "./ipc";
@@ -32,6 +35,29 @@ describe("ipc", () => {
       workspaceId: "ws",
       folderId: null,
       inInbox: false,
+    });
+  });
+
+  it("folder and note moves send the position as a tagged object", async () => {
+    invoke.mockResolvedValue({});
+    await createFolder("ws", "Ideas");
+    expect(invoke).toHaveBeenCalledWith("create_folder", {
+      workspaceId: "ws",
+      name: "Ideas",
+      parentId: null,
+    });
+    await moveFolder("ws", "f", "p", { kind: "after", id: "s" });
+    expect(invoke).toHaveBeenCalledWith("move_folder", {
+      workspaceId: "ws",
+      folderId: "f",
+      parentId: "p",
+      position: { kind: "after", id: "s" },
+    });
+    await moveNote("n", null, { kind: "first" });
+    expect(invoke).toHaveBeenCalledWith("move_note", {
+      noteId: "n",
+      folderId: null,
+      position: { kind: "first" },
     });
   });
 

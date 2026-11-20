@@ -6,6 +6,7 @@ import * as Y from "yjs";
 import { attachmentExportName, rewriteAttachmentLinks } from "./attachments";
 import type { Attachment, ExportAttachment, ExportFile, Folder, NoteMeta } from "./ipc";
 import { NOTE_FRAGMENT } from "./noteSync";
+import { folderPath } from "./tree";
 
 let headless: BlockNoteEditor | null = null;
 
@@ -41,21 +42,22 @@ export function splitPath(path: string): { dir: string; name: string } {
   return { dir: path.slice(0, i) || "/", name: path.slice(i + 1) };
 }
 
-/** Builds the files of a workspace export: one `.md` per live note, inside its folder. */
+/** Builds the files of a workspace export: one `.md` per live note, inside its folder path
+ * (nested folders become nested directories). */
 export function workspaceExportFiles(
   notes: NoteMeta[],
   folders: Folder[],
   states: Map<string, Uint8Array>,
   rootName: string,
 ): ExportFile[] {
-  const folderNames = new Map(folders.map((f) => [f.id, f.name.replace(/[/\\]/g, "-")]));
+  const dirName = (f: Folder) => f.name.replace(/[/\\]/g, "-");
   return notes
     .filter((n) => n.deletedAt === null)
     .map((n) => {
-      const folder = n.folderId ? folderNames.get(n.folderId) : undefined;
+      const dirs = folderPath(folders, n.folderId).map(dirName);
       const name = markdownFileName(n.title);
       return {
-        path: [rootName, folder, name].filter(Boolean).join("/"),
+        path: [rootName, ...dirs, name].filter(Boolean).join("/"),
         contents: noteToMarkdown(n.title, states.get(n.id) ?? new Uint8Array()),
       };
     });

@@ -26,6 +26,8 @@ export interface NoteMeta {
   folderId: Uuid | null;
   pinned: boolean;
   inInbox: boolean;
+  /** Fractional index key among the notes of the same folder; `null` if never assigned. */
+  order: string | null;
   createdAt: number;
   updatedAt: number;
   deletedAt: number | null;
@@ -34,7 +36,10 @@ export interface NoteMeta {
 export interface Folder {
   id: Uuid;
   name: string;
+  /** Effective parent: `null` for top-level folders. */
   parentId: Uuid | null;
+  /** Fractional index key among sibling folders; `null` if never assigned. */
+  order: string | null;
   createdAt: number;
   deletedAt: number | null;
 }
@@ -45,6 +50,9 @@ export type NoteFilter =
   | { kind: "pinned" }
   | { kind: "folder"; folderId: Uuid }
   | { kind: "trash" };
+
+/** Where to put a moved item among its new siblings. */
+export type Position = { kind: "first" } | { kind: "after"; id: Uuid } | { kind: "last" };
 
 /** Absent fields are left unchanged; `folderId: null` moves the note out of its folder. */
 export interface NotePatch {
@@ -144,8 +152,36 @@ export function listFolders(workspaceId: Uuid): Promise<Folder[]> {
   return invoke<Folder[]>("list_folders", { workspaceId });
 }
 
-export function createFolder(workspaceId: Uuid, name: string): Promise<Folder> {
-  return invoke<Folder>("create_folder", { workspaceId, name });
+export function createFolder(
+  workspaceId: Uuid,
+  name: string,
+  parentId: Uuid | null = null,
+): Promise<Folder> {
+  return invoke<Folder>("create_folder", { workspaceId, name, parentId });
+}
+
+/** Moves a folder under `parentId` (`null` = top level). Refused for its own subfolders. */
+export function moveFolder(
+  workspaceId: Uuid,
+  folderId: Uuid,
+  parentId: Uuid | null,
+  position: Position,
+): Promise<void> {
+  return invoke<void>("move_folder", { workspaceId, folderId, parentId, position });
+}
+
+/** Moves a note into `folderId` (`null` = no folder). */
+export function moveNote(
+  noteId: Uuid,
+  folderId: Uuid | null,
+  position: Position,
+): Promise<NoteMeta> {
+  return invoke<NoteMeta>("move_note", { noteId, folderId, position });
+}
+
+/** Copies a note (title and content) into `folderId`; returns the copy. */
+export function duplicateNote(noteId: Uuid, folderId: Uuid | null): Promise<NoteMeta> {
+  return invoke<NoteMeta>("duplicate_note", { noteId, folderId });
 }
 
 export function renameFolder(workspaceId: Uuid, folderId: Uuid, name: string): Promise<void> {
@@ -198,6 +234,13 @@ export function onNotesChanged(
   handler: (payload: { workspaceId: Uuid }) => void,
 ): Promise<UnlistenFn> {
   return listen<{ workspaceId: Uuid }>("notes-changed", (event) => handler(event.payload));
+}
+
+/** Commands from the native application menu (see src-tauri/src/menu.rs). */
+export type MenuCommand = "new-note" | "new-tab" | "close-tab";
+
+export function onMenu(handler: (command: MenuCommand) => void): Promise<UnlistenFn> {
+  return listen<MenuCommand>("menu", (event) => handler(event.payload));
 }
 
 /** Splits a search snippet into plain and highlighted parts. */
