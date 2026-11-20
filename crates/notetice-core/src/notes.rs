@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use yrs::Transact;
 
+use crate::comments;
 use crate::db::Store;
 use crate::docs::{self, DocKind};
 use crate::error::{Error, Result};
@@ -429,6 +430,9 @@ impl Store {
         let doc = docs::doc_from_state(&state, client_id)?;
         docs::write_doc(&tx, copy_id, workspace_id, DocKind::Note, &state, now)?;
         index::set_body(&tx, copy_id, &docs::note_plain_text(&doc))?;
+        // Copied comments come along but are not news.
+        comments::reindex(&tx, workspace_id, copy_id, &doc)?;
+        comments::mark_note_read(&tx, copy_id)?;
         index::enqueue_outbox(&tx, workspace_id, copy_id, DocKind::Note, &state, now)?;
         tx.commit()?;
         self.get_note(copy_id)
@@ -452,6 +456,7 @@ impl Store {
     /// Fails if the document is not a note, the update is invalid, or on a database error.
     pub fn apply_local_update(&mut self, doc_id: Uuid, update: &[u8]) -> Result<NoteMeta> {
         let client_id = self.client_id();
+        let user_id = self.user_id();
         let now = now_ms();
         let tx = self.conn.transaction()?;
         let row = docs::require_doc(&tx, doc_id)?;
@@ -473,6 +478,8 @@ impl Store {
             now,
         )?;
         index::set_body(&tx, doc_id, &docs::note_plain_text(&doc))?;
+        comments::reindex(&tx, row.workspace_id, doc_id, &doc)?;
+        comments::mark_answered_read(&tx, doc_id, user_id)?;
         index::enqueue_outbox(&tx, row.workspace_id, doc_id, DocKind::Note, update, now)?;
         meta::mutate(&tx, client_id, row.workspace_id, |txn, m| {
             let touched = meta::touch_note(txn, m, doc_id, now, TOUCH_INTERVAL_MS)?;

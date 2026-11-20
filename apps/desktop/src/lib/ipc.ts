@@ -221,6 +221,35 @@ export function listMembers(workspaceId: Uuid): Promise<Member[]> {
   return invoke<Member[]>("list_members", { workspaceId });
 }
 
+export type ThreadKind = "inline" | "page";
+
+/** A comment by someone else that concerns the local user. */
+export interface InboxItem {
+  commentId: string;
+  threadId: string;
+  noteId: Uuid;
+  noteTitle: string;
+  authorId: Uuid | null;
+  kind: ThreadKind;
+  startsThread: boolean;
+  createdAt: number;
+  excerpt: string;
+  read: boolean;
+}
+
+export interface CommentRef {
+  noteId: Uuid;
+  commentId: string;
+}
+
+export function listInbox(workspaceId: Uuid): Promise<InboxItem[]> {
+  return invoke<InboxItem[]>("list_inbox", { workspaceId });
+}
+
+export function markInboxRead(items: CommentRef[]): Promise<void> {
+  return invoke<void>("mark_inbox_read", { items });
+}
+
 export function getSettings(): Promise<Record<string, string>> {
   return invoke<Record<string, string>>("get_settings");
 }

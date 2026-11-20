@@ -96,6 +96,7 @@ pub(crate) fn enqueue_outbox(
 pub(crate) fn rebuild(conn: &Connection, client_id: ClientID) -> Result<()> {
     conn.execute("DELETE FROM notes_index", [])?;
     conn.execute("DELETE FROM notes_fts", [])?;
+    conn.execute("DELETE FROM comments_index", [])?;
     let workspaces: Vec<String> = {
         let mut stmt = conn.prepare("SELECT id FROM docs WHERE kind = ?1")?;
         stmt.query_map([DocKind::Meta.as_i64()], |r| r.get(0))?
@@ -109,6 +110,7 @@ pub(crate) fn rebuild(conn: &Connection, client_id: ClientID) -> Result<()> {
             if let Some(row) = docs::read_doc(conn, note.id)? {
                 let doc = docs::doc_from_state(&row.state, client_id)?;
                 set_body(conn, note.id, &docs::note_plain_text(&doc))?;
+                crate::comments::reindex(conn, workspace_id, note.id, &doc)?;
             }
         }
     }

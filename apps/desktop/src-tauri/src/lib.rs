@@ -53,6 +53,8 @@ pub fn run() -> anyhow::Result<()> {
             commands::get_profile,
             commands::set_profile,
             commands::list_members,
+            commands::list_inbox,
+            commands::mark_inbox_read,
             commands::search,
             commands::get_settings,
             commands::set_setting,

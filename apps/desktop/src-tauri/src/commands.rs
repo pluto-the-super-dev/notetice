@@ -5,8 +5,8 @@ use std::path::PathBuf;
 
 use notetice_core::export::ExportFile;
 use notetice_core::{
-    Attachment, Folder, Member, NoteFilter, NoteMeta, NotePatch, Position, Profile, SearchHit,
-    Workspace,
+    Attachment, CommentRef, Folder, InboxItem, Member, NoteFilter, NoteMeta, NotePatch, Position,
+    Profile, SearchHit, Workspace,
 };
 use serde::{Deserialize, Serialize};
 use tauri::ipc::{InvokeBody, Request, Response};
@@ -298,6 +298,19 @@ pub async fn list_members(
     workspace_id: Uuid,
 ) -> CmdResult<Vec<Member>> {
     Ok(state.store().list_members(workspace_id)?)
+}
+
+#[tauri::command]
+pub async fn list_inbox(
+    state: State<'_, AppState>,
+    workspace_id: Uuid,
+) -> CmdResult<Vec<InboxItem>> {
+    Ok(state.store().inbox(workspace_id)?)
+}
+
+#[tauri::command]
+pub async fn mark_inbox_read(state: State<'_, AppState>, items: Vec<CommentRef>) -> CmdResult<()> {
+    Ok(state.store().mark_inbox_read(&items)?)
 }
 
 #[tauri::command]

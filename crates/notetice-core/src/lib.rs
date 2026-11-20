@@ -4,6 +4,7 @@
 
 pub mod attachments;
 pub mod backup;
+pub mod comments;
 pub mod db;
 pub mod docs;
 pub mod error;
@@ -17,6 +18,7 @@ pub mod profile;
 pub mod search;
 
 pub use attachments::Attachment;
+pub use comments::{CommentRef, InboxItem, ThreadKind};
 pub use db::Store;
 pub use docs::DocKind;
 pub use error::{Error, Result};

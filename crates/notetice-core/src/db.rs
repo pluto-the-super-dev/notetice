@@ -18,6 +18,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0002_attachments.sql"),
     include_str!("migrations/0003_note_order.sql"),
     include_str!("migrations/0004_note_author.sql"),
+    include_str!("migrations/0005_comments.sql"),
 ];
 
 /// Settings key holding this device's UUIDv7.
