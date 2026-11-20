@@ -1,10 +1,11 @@
 import "@blocknote/mantine/style.css";
-import type { BlockNoteEditor } from "@blocknote/core";
+import type { BlockNoteEditor, User } from "@blocknote/core";
+import { CommentsExtension } from "@blocknote/core/comments";
 import { withCollaboration } from "@blocknote/core/yjs";
 import { BlockNoteView, type Theme } from "@blocknote/mantine";
 import { SuggestionMenuController, useCreateBlockNote } from "@blocknote/react";
-import { Inbox, Pin, RotateCcw, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { MessageSquare, Pin, RotateCcw, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { attachmentUrl, resolveFileUrl } from "../lib/attachments";
 import {
   type NoteMeta,
@@ -15,6 +16,13 @@ import {
 } from "../lib/ipc";
 import { NoteSync, type SaveState } from "../lib/noteSync";
 import { registerFlush } from "../lib/pendingWrites";
+import {
+  isPageThread as isPageThreadData,
+  liveThreads,
+  NoteThreadStore,
+  THREADS_MAP,
+} from "../lib/threadStore";
+import { PageComments } from "./PageComments";
 import { RegMark } from "./RegMark";
 import { SlashMenu } from "./SlashMenu";
 
@@ -31,7 +39,16 @@ interface NoteEditorProps {
   toolbarStart?: React.ReactNode;
   /** Reports this note's save state, including after the editor closes. */
   onSaveState?: (noteId: Uuid, state: SaveState) => void;
+  /** The local user, the author of new comments. */
+  user: { id: Uuid; name: string };
+  /** Looks up comment authors (workspace members). */
+  resolveUsers: (ids: string[]) => Promise<User[]>;
+  /** A thread to bring into view (from the Inbox); `nonce` repeats the request. */
+  focusThread: { threadId: string; nonce: number } | null;
 }
+
+/** Selected thread from a focus request, cleared once handled elsewhere. */
+type FocusThread = NoteEditorProps["focusThread"];
 
 function errorMessage(err: unknown): string {
   if (err && typeof err === "object" && "message" in err) return String(err.message);
@@ -51,6 +68,12 @@ export function NoteEditor(props: NoteEditorProps) {
   // Latest callback, without re-opening the document when it changes.
   const reportRef = useRef(props.onSaveState);
   reportRef.current = props.onSaveState;
+  const userId = props.user.id;
+  const threadStore = useMemo(
+    () => (sync ? new NoteThreadStore(userId, sync.doc.getMap(THREADS_MAP)) : null),
+    [sync, userId],
+  );
+  const commentCount = useCommentCount(threadStore);
 
   useEffect(() => {
     let alive = true;
@@ -117,13 +140,17 @@ export function NoteEditor(props: NoteEditorProps) {
             <>
               <button
                 type="button"
-                className="icon-button"
-                aria-pressed={note.inInbox}
-                aria-label={note.inInbox ? "Remove from Inbox" : "Move to Inbox"}
-                title={note.inInbox ? "Remove from Inbox" : "Move to Inbox"}
-                onClick={() => props.onPatch({ inInbox: !note.inInbox })}
+                className="icon-button comment-count"
+                aria-label={
+                  commentCount === 0
+                    ? "Add a comment to this note"
+                    : `Comments: ${commentCount} open`
+                }
+                title={commentCount === 0 ? "Add a comment" : "Comments"}
+                onClick={() => showPageComments(commentCount === 0)}
               >
-                <Inbox size={16} aria-hidden="true" />
+                <MessageSquare size={16} aria-hidden="true" />
+                {commentCount > 0 && <span className="comment-count-number">{commentCount}</span>}
               </button>
               <button
                 type="button"
@@ -189,19 +216,47 @@ export function NoteEditor(props: NoteEditorProps) {
             <p className="editor-error" role="alert">
               This note could not be opened: {loadError}
             </p>
-          ) : sync ? (
+          ) : sync && threadStore ? (
             <BlockEditor
               sync={sync}
               editable={!trashed}
               editorRef={editorRef}
               workspaceId={note.workspaceId}
               onError={onError}
+              threadStore={threadStore}
+              user={props.user}
+              resolveUsers={props.resolveUsers}
+              focusThread={props.focusThread}
             />
           ) : null}
         </div>
       </div>
     </article>
   );
+}
+
+/** Scrolls to the note's page comments; optionally opens the "Add a comment" field. */
+function showPageComments(compose: boolean) {
+  const section = document.getElementById("page-comments");
+  section?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  if (compose) section?.querySelector<HTMLButtonElement>("[data-page-comment-add]")?.click();
+  else section?.querySelector<HTMLElement>(".page-thread")?.focus();
+}
+
+/** Open (unresolved, not deleted) threads of a note, inline and page-level. */
+function useCommentCount(store: NoteThreadStore | null): number {
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    if (!store) return;
+    const update = (threads: ReturnType<NoteThreadStore["getThreads"]>) =>
+      setCount(
+        [...liveThreads(threads, true), ...liveThreads(threads, false)].filter((t) => !t.resolved)
+          .length,
+      );
+    update(store.getThreads());
+    return store.subscribe(update);
+  }, [store]);
+  return count;
 }
 
 /**
@@ -310,14 +365,21 @@ function BlockEditor(props: {
   editorRef: React.RefObject<BlockNoteEditor | null>;
   workspaceId: Uuid;
   onError: (message: string) => void;
+  threadStore: NoteThreadStore;
+  user: { id: Uuid; name: string };
+  resolveUsers: (ids: string[]) => Promise<User[]>;
+  focusThread: FocusThread;
 }) {
-  const { workspaceId, onError } = props;
+  const { workspaceId, onError, threadStore, resolveUsers } = props;
+  const userName = props.user.name;
   const editor = useCreateBlockNote(
     withCollaboration({
       collaboration: {
         fragment: props.sync.fragment,
-        user: { name: "Me", color: "#4b55c4" },
+        // Shown to collaborators next to this user's cursor (Fase 3); amber like the caret.
+        user: { name: userName, color: "#b97a1c" },
       },
+      extensions: [CommentsExtension({ threadStore, resolveUsers })],
       // Files (pasted, dropped, or picked) are stored locally and referenced by a stable URL.
       uploadFile: async (file: File) => {
         try {
@@ -329,9 +391,34 @@ function BlockEditor(props: {
       },
       resolveFileUrl: (url: string) => resolveFileUrl(url),
     }),
-    [props.sync, workspaceId, onError],
+    [props.sync, workspaceId, onError, threadStore, resolveUsers, userName],
   );
   props.editorRef.current = editor;
+
+  // Bring a thread into view when asked (from the Inbox).
+  const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null);
+  const focusThread = props.focusThread;
+  useEffect(() => {
+    if (!focusThread) return;
+    const { threadId } = focusThread;
+    let thread: ReturnType<NoteThreadStore["getThread"]> | undefined;
+    try {
+      thread = threadStore.getThread(threadId);
+    } catch {
+      return;
+    }
+    if (isPageThreadData(thread)) {
+      setSelectedThreadId(threadId);
+      requestAnimationFrame(() =>
+        document
+          .querySelector(`[data-thread-id="${CSS.escape(threadId)}"]`)
+          ?.scrollIntoView({ block: "center", behavior: "smooth" }),
+      );
+    } else {
+      editor.getExtension(CommentsExtension)?.selectThread(threadId, true);
+    }
+  }, [focusThread, threadStore, editor]);
+
   return (
     <BlockNoteView
       editor={editor}
@@ -340,6 +427,12 @@ function BlockEditor(props: {
       className="block-editor"
       slashMenu={false}
     >
+      <PageComments
+        store={threadStore}
+        editable={props.editable}
+        selectedThreadId={selectedThreadId}
+        onError={onError}
+      />
       <SuggestionMenuController triggerCharacter="/" suggestionMenuComponent={SlashMenu} />
     </BlockNoteView>
   );

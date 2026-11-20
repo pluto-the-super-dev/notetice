@@ -7,6 +7,7 @@ import {
   RotateCcw,
   Search,
   Trash2,
+  UserRound,
 } from "lucide-react";
 import {
   type KeyboardEvent,
@@ -19,9 +20,10 @@ import {
 } from "react";
 import { displayTitle, formatNoteDate } from "../lib/format";
 import type { Folder } from "../lib/ipc";
-import { type NoteMeta, type SearchHit, splitSnippet, type Uuid } from "../lib/ipc";
+import { type InboxItem, type NoteMeta, type SearchHit, splitSnippet, type Uuid } from "../lib/ipc";
 import type { TreeNode } from "../lib/tree";
 import { ContextMenu, type MenuEntry } from "./ContextMenu";
+import { InboxList } from "./InboxList";
 import { LogoMark } from "./LogoMark";
 import { type AddingFolder, NoteTree } from "./NoteTree";
 import { MOD, type NoteActions, noteMenu } from "./noteActions";
@@ -37,7 +39,14 @@ interface SidebarProps {
   tree: TreeNode[];
   folders: Folder[];
   pinned: NoteMeta[];
-  inbox: NoteMeta[];
+  /** Comments from other people that concern the user. */
+  inbox: InboxItem[];
+  members: ReadonlyMap<Uuid, string>;
+  me: Uuid;
+  /** The user's own display name, shown on the workspace row. */
+  userName: string;
+  onOpenInbox: (item: InboxItem, inNewTab: boolean) => void;
+  onRename: () => void;
   trash: NoteMeta[];
   activeNoteId: Uuid | null;
   expanded: ReadonlySet<Uuid>;
@@ -169,12 +178,33 @@ export function Sidebar(props: SidebarProps) {
   return (
     <aside className="sidebar">
       <div className="titlebar-strip" data-tauri-drag-region />
-      <div className="brand">
+      <button
+        type="button"
+        className="brand"
+        title={`Signed in as ${props.userName}`}
+        aria-label={`${props.workspaceName}. You are ${props.userName}. Open account menu`}
+        aria-haspopup="menu"
+        onClick={(e) => {
+          const rect = e.currentTarget.getBoundingClientRect();
+          setMenu({
+            x: rect.left,
+            y: rect.bottom + 4,
+            label: "Account",
+            items: [
+              {
+                label: `Change your name (${props.userName})`,
+                icon: <UserRound size={16} aria-hidden="true" />,
+                onSelect: props.onRename,
+              },
+            ],
+          });
+        }}
+      >
         <span className="brand-mark">
           <LogoMark size={18} />
         </span>
         <span className="brand-name">{props.workspaceName}</span>
-      </div>
+      </button>
 
       <search className="search">
         <Search size={16} aria-hidden="true" />
@@ -270,8 +300,13 @@ export function Sidebar(props: SidebarProps) {
             {section(
               "inbox",
               "Inbox",
-              props.inbox.length,
-              noteLinks(props.inbox, "Inbox is clear. Quick notes land here."),
+              props.inbox.filter((i) => !i.read).length,
+              <InboxList
+                items={props.inbox}
+                members={props.members}
+                me={props.me}
+                onOpen={props.onOpenInbox}
+              />,
               undefined,
               inboxRef,
             )}

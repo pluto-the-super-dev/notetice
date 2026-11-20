@@ -12,22 +12,30 @@ import {
   duplicateNote,
   type Folder,
   getAttachments,
+  getProfile,
   getSettings,
+  type InboxItem,
   listFolders,
+  listInbox,
+  listMembers,
   listNotes,
   listWorkspaces,
   loadDoc,
+  type Member,
   type MenuCommand,
+  markInboxRead,
   moveFolder,
   moveNote,
   type NoteMeta,
   type NotePatch,
   onMenu,
   onNotesChanged,
+  type Profile,
   renameFolder,
   restoreNote,
   type SearchHit,
   search,
+  setProfile,
   setSetting,
   type Uuid,
   updateNoteMeta,
@@ -57,6 +65,8 @@ import {
   type TabsState,
 } from "../lib/tabs";
 import { buildTree, effectiveFolder, folderPath, isWithin, type Move } from "../lib/tree";
+import { membersResolver } from "../lib/users";
+import { NameSheet } from "./NameSheet";
 import { NoteEditor } from "./NoteEditor";
 import { type Clipboard, IS_MAC, MOD, type NoteActions } from "./noteActions";
 import { type SectionId, Sidebar } from "./Sidebar";
@@ -94,6 +104,43 @@ function useSavedSetting(key: string, value: string, ready: boolean, fail: (e: u
 }
 
 export function MainWindow() {
+  const [profile, setProfileState] = useState<Profile | null>(null);
+  const [profileError, setProfileError] = useState<string | null>(null);
+
+  useEffect(() => {
+    getProfile()
+      .then(setProfileState)
+      .catch((err: unknown) => setProfileError(errorMessage(err)));
+  }, []);
+
+  if (profileError) {
+    return (
+      <div className="name-sheet">
+        <p className="name-error" role="alert">
+          note-tice! could not start: {profileError}
+        </p>
+      </div>
+    );
+  }
+  if (!profile) return <div className="name-sheet" data-tauri-drag-region />;
+  if (!profile.name) {
+    return (
+      <NameSheet initial="" onSave={async (name) => setProfileState(await setProfile(name))} />
+    );
+  }
+  return (
+    <WorkspaceWindow
+      profile={{ userId: profile.userId, name: profile.name }}
+      onProfile={setProfileState}
+    />
+  );
+}
+
+function WorkspaceWindow(props: {
+  profile: { userId: Uuid; name: string };
+  onProfile: (profile: Profile) => void;
+}) {
+  const me = props.profile.userId;
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [notes, setNotes] = useState<NoteMeta[]>([]);
   const [trash, setTrash] = useState<NoteMeta[]>([]);
@@ -111,6 +158,21 @@ export function MainWindow() {
   const [clipboard, setClipboard] = useState<Clipboard | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
   const [inboxSignal, setInboxSignal] = useState(0);
+  const [members, setMembers] = useState<Member[]>([]);
+  const [inboxItems, setInboxItems] = useState<InboxItem[]>([]);
+  const [focusThread, setFocusThread] = useState<{
+    noteId: Uuid;
+    threadId: string;
+    nonce: number;
+  } | null>(null);
+  const [renaming, setRenaming] = useState(false);
+  // Bumped to reopen the active note's editor from storage (see openInboxItem).
+  const [editorReload, setEditorReload] = useState(0);
+  // Comment authors resolve against the latest members without re-creating the editor.
+  const membersRef = useRef({ members });
+  membersRef.current = { members };
+  const resolveUsers = useMemo(() => membersResolver(() => membersRef.current), []);
+  const memberNames = useMemo(() => new Map(members.map((m) => [m.id, m.name])), [members]);
   // Save state per note, shown on its tab. Notes without an entry are saved.
   const [saveStates, setSaveStates] = useState<ReadonlyMap<Uuid, SaveState>>(new Map());
   const searchRef = useRef<HTMLInputElement>(null);
@@ -174,14 +236,18 @@ export function MainWindow() {
 
   const reload = useCallback(async () => {
     if (!workspaceId) return;
-    const [live, trashed, folderList] = await Promise.all([
+    const [live, trashed, folderList, memberList, inboxList] = await Promise.all([
       listNotes(workspaceId, { kind: "all" }),
       listNotes(workspaceId, { kind: "trash" }),
       listFolders(workspaceId),
+      listMembers(workspaceId),
+      listInbox(workspaceId),
     ]);
     setNotes(live);
     setTrash(trashed);
     setFolders(folderList);
+    setMembers(memberList);
+    setInboxItems(inboxList);
     setLoaded(true);
   }, [workspaceId]);
 
@@ -224,7 +290,6 @@ export function MainWindow() {
 
   const tree = useMemo(() => buildTree(folders, notes), [folders, notes]);
   const pinned = useMemo(() => notes.filter((n) => n.pinned), [notes]);
-  const inbox = useMemo(() => notes.filter((n) => n.inInbox), [notes]);
   const folderIds = useMemo(() => new Set(folders.map((f) => f.id)), [folders]);
 
   const current = activeTab(tabs);
@@ -262,6 +327,43 @@ export function MainWindow() {
     }, SEARCH_DELAY_MS);
     return () => clearTimeout(t);
   }, [workspaceId, query, fail]);
+
+  // The Inbox also changes through the user's own replies; refresh it when the window regains
+  // focus (other people's comments arrive with sync events in Fase 3).
+  useEffect(() => {
+    if (!workspaceId) return;
+    const refresh = () => {
+      listInbox(workspaceId).then(setInboxItems).catch(fail);
+    };
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, [workspaceId, fail]);
+
+  const openInboxItem = useCallback(
+    (item: InboxItem, inNewTab: boolean) => {
+      // Until sync pushes other people's edits into open editors (Fase 3), reopen the note so a
+      // comment that just arrived is visible.
+      if (!inNewTab && item.noteId === activeNoteId) setEditorReload((n) => n + 1);
+      setTabs((t) => (inNewTab ? openInNew(t, item.noteId) : openInActive(t, item.noteId)));
+      setFocusThread((prev) => ({
+        noteId: item.noteId,
+        threadId: item.threadId,
+        nonce: (prev?.nonce ?? 0) + 1,
+      }));
+      // Opening a thread reads all of it.
+      const seen = inboxItems
+        .filter((i) => !i.read && i.noteId === item.noteId && i.threadId === item.threadId)
+        .map((i) => ({ noteId: i.noteId, commentId: i.commentId }));
+      if (seen.length === 0) return;
+      setInboxItems((list) =>
+        list.map((i) =>
+          i.noteId === item.noteId && i.threadId === item.threadId ? { ...i, read: true } : i,
+        ),
+      );
+      markInboxRead(seen).catch(fail);
+    },
+    [inboxItems, activeNoteId, fail],
+  );
 
   // Save everything before the window closes.
   useEffect(() => {
@@ -535,6 +637,8 @@ export function MainWindow() {
     });
   }, []);
 
+  const unread = inboxItems.filter((i) => !i.read).length;
+
   const showInbox = useCallback(() => {
     if (sidebarCollapsed) toggleSidebar();
     setInboxSignal((n) => n + 1);
@@ -571,7 +675,12 @@ export function MainWindow() {
           tree={tree}
           folders={folders}
           pinned={pinned}
-          inbox={inbox}
+          inbox={inboxItems}
+          members={memberNames}
+          me={me}
+          userName={props.profile.name}
+          onOpenInbox={openInboxItem}
+          onRename={() => setRenaming(true)}
           trash={trash}
           activeNoteId={activeNoteId}
           expanded={expanded}
@@ -596,7 +705,7 @@ export function MainWindow() {
         />
         {activeNote ? (
           <NoteEditor
-            key={activeNote.id}
+            key={`${activeNote.id}:${editorReload}`}
             note={activeNote}
             autoFocusTitle={activeNote.id === freshNoteId}
             onPatch={patch}
@@ -604,6 +713,9 @@ export function MainWindow() {
             onRestore={() => restore(activeNote.id)}
             onError={report}
             onSaveState={onSaveState}
+            user={{ id: me, name: props.profile.name }}
+            resolveUsers={resolveUsers}
+            focusThread={focusThread?.noteId === activeNote.id ? focusThread : null}
             toolbarStart={breadcrumb}
             toolbarExtra={
               <button
@@ -644,7 +756,7 @@ export function MainWindow() {
         <button
           type="button"
           className="icon-button titlebar-button"
-          aria-label={inbox.length > 0 ? `Inbox, ${inbox.length} notes` : "Inbox"}
+          aria-label={unread > 0 ? `Inbox, ${unread} unread` : "Inbox"}
           title="Inbox"
           onClick={showInbox}
         >
@@ -660,6 +772,19 @@ export function MainWindow() {
           <SquarePen size={16} aria-hidden="true" />
         </button>
       </div>
+      {renaming && (
+        <div className="name-overlay">
+          <NameSheet
+            initial={props.profile.name}
+            onCancel={() => setRenaming(false)}
+            onSave={async (name) => {
+              props.onProfile(await setProfile(name));
+              setRenaming(false);
+              report("Name changed.");
+            }}
+          />
+        </div>
+      )}
       <div className="toast-region" aria-live="polite">
         {toast && (
           <div className="toast" role="status">
