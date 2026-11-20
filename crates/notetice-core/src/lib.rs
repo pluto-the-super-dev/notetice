@@ -12,13 +12,14 @@ pub mod ids;
 mod index;
 pub mod meta;
 pub mod notes;
+pub mod order;
 pub mod search;
 
 pub use attachments::Attachment;
 pub use db::Store;
 pub use docs::DocKind;
 pub use error::{Error, Result};
-pub use meta::{Folder, NoteMeta, NotePatch, Workspace};
+pub use meta::{Folder, NoteMeta, NotePatch, Position, Workspace};
 pub use notes::NoteFilter;
 pub use search::SearchHit;
 

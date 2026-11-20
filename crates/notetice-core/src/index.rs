@@ -14,13 +14,15 @@ use crate::meta::{self, NoteMeta};
 pub(crate) fn upsert_note(conn: &Connection, note: &NoteMeta) -> Result<()> {
     conn.execute(
         "INSERT INTO notes_index
-           (id, workspace_id, title, folder_id, pinned, in_inbox, created_at, updated_at, deleted_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+           (id, workspace_id, title, folder_id, pinned, in_inbox, created_at, updated_at, deleted_at,
+            sort_order)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
          ON CONFLICT(id) DO UPDATE SET
            workspace_id = excluded.workspace_id, title = excluded.title,
            folder_id = excluded.folder_id, pinned = excluded.pinned,
            in_inbox = excluded.in_inbox, created_at = excluded.created_at,
-           updated_at = excluded.updated_at, deleted_at = excluded.deleted_at",
+           updated_at = excluded.updated_at, deleted_at = excluded.deleted_at,
+           sort_order = excluded.sort_order",
         params![
             note.id.to_string(),
             note.workspace_id.to_string(),
@@ -31,6 +33,7 @@ pub(crate) fn upsert_note(conn: &Connection, note: &NoteMeta) -> Result<()> {
             note.created_at,
             note.updated_at,
             note.deleted_at,
+            note.order,
         ],
     )?;
     let id = note.id.to_string();

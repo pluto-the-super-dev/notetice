@@ -9,10 +9,10 @@ use crate::docs::{self, DocKind};
 use crate::error::{Error, Result};
 use crate::ids::{new_id, now_ms};
 use crate::index;
-use crate::meta::{self, Folder, NoteMeta, NotePatch, Workspace};
+use crate::meta::{self, Folder, NewNote, NoteMeta, NotePatch, Position, Workspace};
 
 const NOTE_COLUMNS: &str = "SELECT id, workspace_id, title, folder_id, pinned, in_inbox, \
-     created_at, updated_at, deleted_at FROM notes_index";
+     created_at, updated_at, deleted_at, sort_order FROM notes_index";
 
 /// Minimum time between `updated_at` bumps caused by content edits.
 const TOUCH_INTERVAL_MS: i64 = 60_000;
@@ -101,9 +101,15 @@ impl Store {
         let note_id = new_id();
         let now = now_ms();
         let tx = self.conn.transaction()?;
+        let note = NewNote {
+            title: "",
+            folder_id,
+            in_inbox,
+        };
         meta::mutate(&tx, client_id, workspace_id, |txn, m| {
-            meta::create_note(txn, m, note_id, folder_id, in_inbox, now);
-            Ok(((), vec![note_id]))
+            let touched =
+                meta::create_note(txn, m, workspace_id, note_id, &note, Position::Last, now)?;
+            Ok(((), touched))
         })?;
         let empty = docs::encode_state(&docs::new_doc(client_id));
         docs::write_doc(&tx, note_id, workspace_id, DocKind::Note, &empty, now)?;
@@ -124,48 +130,50 @@ impl Store {
     }
 
     fn query_notes(&self, sql: &str, args: &[&dyn rusqlite::ToSql]) -> Result<Vec<NoteMeta>> {
+        struct Row {
+            id: String,
+            workspace_id: String,
+            title: String,
+            folder_id: Option<String>,
+            pinned: bool,
+            in_inbox: bool,
+            created_at: i64,
+            updated_at: i64,
+            deleted_at: Option<i64>,
+            order: Option<String>,
+        }
         let mut stmt = self.conn.prepare(sql)?;
         let rows = stmt
             .query_map(args, |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, Option<String>>(3)?,
-                    r.get::<_, bool>(4)?,
-                    r.get::<_, bool>(5)?,
-                    r.get::<_, i64>(6)?,
-                    r.get::<_, i64>(7)?,
-                    r.get::<_, Option<i64>>(8)?,
-                ))
+                Ok(Row {
+                    id: r.get(0)?,
+                    workspace_id: r.get(1)?,
+                    title: r.get(2)?,
+                    folder_id: r.get(3)?,
+                    pinned: r.get(4)?,
+                    in_inbox: r.get(5)?,
+                    created_at: r.get(6)?,
+                    updated_at: r.get(7)?,
+                    deleted_at: r.get(8)?,
+                    order: r.get(9)?,
+                })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         rows.into_iter()
-            .map(
-                |(
-                    id,
-                    ws,
-                    title,
-                    folder_id,
-                    pinned,
-                    in_inbox,
-                    created_at,
-                    updated_at,
-                    deleted_at,
-                )| {
-                    Ok(NoteMeta {
-                        id: docs::parse_uuid(&id)?,
-                        workspace_id: docs::parse_uuid(&ws)?,
-                        title,
-                        folder_id: folder_id.as_deref().map(docs::parse_uuid).transpose()?,
-                        pinned,
-                        in_inbox,
-                        created_at,
-                        updated_at,
-                        deleted_at,
-                    })
-                },
-            )
+            .map(|row| {
+                Ok(NoteMeta {
+                    id: docs::parse_uuid(&row.id)?,
+                    workspace_id: docs::parse_uuid(&row.workspace_id)?,
+                    title: row.title,
+                    folder_id: row.folder_id.as_deref().map(docs::parse_uuid).transpose()?,
+                    pinned: row.pinned,
+                    in_inbox: row.in_inbox,
+                    order: row.order,
+                    created_at: row.created_at,
+                    updated_at: row.updated_at,
+                    deleted_at: row.deleted_at,
+                })
+            })
             .collect()
     }
 
@@ -262,10 +270,10 @@ impl Store {
         Ok(meta::live_folders(&m))
     }
 
-    /// Creates a folder.
+    /// Creates a folder as the last child of `parent_id` (`None` = top level).
     ///
     /// # Errors
-    /// Fails if the workspace does not exist or on a database error.
+    /// Fails if the workspace or the parent folder does not exist, or on a database error.
     pub fn create_folder(
         &mut self,
         workspace_id: Uuid,
@@ -276,15 +284,16 @@ impl Store {
         let folder_id = new_id();
         let now = now_ms();
         let tx = self.conn.transaction()?;
-        meta::mutate(&tx, client_id, workspace_id, |txn, m| {
-            meta::create_folder(txn, m, folder_id, name, parent_id, now);
-            Ok(((), vec![]))
+        let order = meta::mutate(&tx, client_id, workspace_id, |txn, m| {
+            let key = meta::create_folder(txn, m, folder_id, name, parent_id, now)?;
+            Ok((key, vec![]))
         })?;
         tx.commit()?;
         Ok(Folder {
             id: folder_id,
             name: name.to_owned(),
             parent_id,
+            order: Some(order),
             created_at: now,
             deleted_at: None,
         })
@@ -305,7 +314,8 @@ impl Store {
         Ok(())
     }
 
-    /// Deletes a folder (tombstone). Its notes are kept and moved out of the folder.
+    /// Deletes a folder (tombstone). Its notes and subfolders are kept and move to the folder's
+    /// parent.
     ///
     /// # Errors
     /// Fails if the folder does not exist or on a database error.
@@ -319,6 +329,90 @@ impl Store {
         })?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// Moves a folder under `parent_id` (`None` = top level) at `pos` among its new siblings.
+    ///
+    /// # Errors
+    /// Fails if a folder does not exist, with [`Error::InvalidMove`] if `parent_id` is the
+    /// folder itself or one of its subfolders, or on a database error.
+    pub fn move_folder(
+        &mut self,
+        workspace_id: Uuid,
+        folder_id: Uuid,
+        parent_id: Option<Uuid>,
+        pos: Position,
+    ) -> Result<()> {
+        let client_id = self.client_id();
+        let tx = self.conn.transaction()?;
+        meta::mutate(&tx, client_id, workspace_id, |txn, m| {
+            meta::move_folder(txn, m, folder_id, parent_id, pos)?;
+            Ok(((), vec![]))
+        })?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Moves a note into `folder_id` (`None` = no folder) at `pos` among its new siblings.
+    ///
+    /// # Errors
+    /// Fails if the note or folder does not exist, or on a database error.
+    pub fn move_note(
+        &mut self,
+        note_id: Uuid,
+        folder_id: Option<Uuid>,
+        pos: Position,
+    ) -> Result<NoteMeta> {
+        let workspace_id = self.note_workspace(note_id)?;
+        let client_id = self.client_id();
+        let tx = self.conn.transaction()?;
+        meta::mutate(&tx, client_id, workspace_id, |txn, m| {
+            let touched = meta::move_note(txn, m, workspace_id, note_id, folder_id, pos)?;
+            Ok(((), touched))
+        })?;
+        tx.commit()?;
+        self.get_note(note_id)
+    }
+
+    /// Copies a note (title and content) into `folder_id`. The copy gets a new ID, is titled
+    /// "<title> (copy)", and is placed right after the original when both share a folder,
+    /// otherwise last.
+    ///
+    /// # Errors
+    /// Fails if the note or folder does not exist, or on a database error.
+    pub fn duplicate_note(&mut self, note_id: Uuid, folder_id: Option<Uuid>) -> Result<NoteMeta> {
+        let source = self.get_note(note_id)?;
+        let workspace_id = source.workspace_id;
+        let client_id = self.client_id();
+        let copy_id = new_id();
+        let now = now_ms();
+        let title = if source.title.trim().is_empty() {
+            String::new()
+        } else {
+            format!("{} (copy)", source.title)
+        };
+        let pos = if folder_id == source.folder_id {
+            Position::After(note_id)
+        } else {
+            Position::Last
+        };
+        let tx = self.conn.transaction()?;
+        let state = docs::require_doc(&tx, note_id)?.state;
+        let note = NewNote {
+            title: &title,
+            folder_id,
+            in_inbox: false,
+        };
+        meta::mutate(&tx, client_id, workspace_id, |txn, m| {
+            let touched = meta::create_note(txn, m, workspace_id, copy_id, &note, pos, now)?;
+            Ok(((), touched))
+        })?;
+        let doc = docs::doc_from_state(&state, client_id)?;
+        docs::write_doc(&tx, copy_id, workspace_id, DocKind::Note, &state, now)?;
+        index::set_body(&tx, copy_id, &docs::note_plain_text(&doc))?;
+        index::enqueue_outbox(&tx, workspace_id, copy_id, DocKind::Note, &state, now)?;
+        tx.commit()?;
+        self.get_note(copy_id)
     }
 
     /// Returns the full state of a document, encoded as a Yjs v1 update.

@@ -7,11 +7,18 @@
 //! ```text
 //! Y.Doc (id = workspace_id)
 //! ├── Y.Map "workspace" → { name }
-//! ├── Y.Map "notes"     → note_id → Y.Map { title, folder_id, pinned, in_inbox,
+//! ├── Y.Map "notes"     → note_id → Y.Map { title, folder_id, pinned, in_inbox, order,
 //! │                                         created_at, updated_at, deleted_at }
-//! └── Y.Map "folders"   → folder_id → Y.Map { name, parent_id, created_at, deleted_at }
+//! └── Y.Map "folders"   → folder_id → Y.Map { name, parent_id, order, created_at, deleted_at }
 //! ```
+//!
+//! `order` is a fractional index key ([`crate::order`]) for manual ordering among siblings. It is
+//! optional: entries without one sort after keyed siblings (notes by `created_at`, folders by
+//! name). Folder parents form a tree; a parent that is missing or deleted counts as the root, and
+//! cycles (possible after concurrent moves on two devices) are broken deterministically.
 
+use std::cmp::Ordering;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use rusqlite::Connection;
@@ -25,6 +32,7 @@ use crate::docs::{self, DocKind};
 use crate::error::{Error, Result};
 use crate::ids::{new_id, now_ms};
 use crate::index;
+use crate::order;
 
 const WORKSPACE: &str = "workspace";
 const NOTES: &str = "notes";
@@ -46,6 +54,8 @@ pub struct NoteMeta {
     pub pinned: bool,
     /// Captured but not yet sorted.
     pub in_inbox: bool,
+    /// Fractional index key among the notes of the same folder, if one was ever assigned.
+    pub order: Option<String>,
     /// Unix ms.
     pub created_at: i64,
     /// Unix ms; for display only.
@@ -62,8 +72,11 @@ pub struct Folder {
     pub id: Uuid,
     /// Display name.
     pub name: String,
-    /// Parent folder (nesting is modelled but not yet exposed in the UI).
+    /// Parent folder. Listing returns the effective parent: `None` when the stored parent is
+    /// missing or deleted, or when a cycle had to be broken.
     pub parent_id: Option<Uuid>,
+    /// Fractional index key among sibling folders, if one was ever assigned.
+    pub order: Option<String>,
     /// Unix ms.
     pub created_at: i64,
     /// Tombstone (unix ms).
@@ -176,6 +189,10 @@ fn get_id<T: ReadTxn>(map: &MapRef, txn: &T, key: &str) -> Option<Uuid> {
     get_str(map, txn, key).and_then(|s| Uuid::parse_str(&s).ok())
 }
 
+fn get_order<T: ReadTxn>(map: &MapRef, txn: &T) -> Option<String> {
+    get_str(map, txn, "order").filter(|k| order::is_valid(k))
+}
+
 fn child_map<T: ReadTxn>(parent: &MapRef, txn: &T, key: &str) -> Option<MapRef> {
     match parent.get(txn, key) {
         Some(Out::YMap(m)) => Some(m),
@@ -197,6 +214,7 @@ fn read_note<T: ReadTxn>(
         folder_id: get_id(&m, txn, "folder_id"),
         pinned: get_bool(&m, txn, "pinned"),
         in_inbox: get_bool(&m, txn, "in_inbox"),
+        order: get_order(&m, txn),
         created_at: get_int(&m, txn, "created_at").unwrap_or(0),
         updated_at: get_int(&m, txn, "updated_at").unwrap_or(0),
         deleted_at: get_int(&m, txn, "deleted_at"),
@@ -205,27 +223,30 @@ fn read_note<T: ReadTxn>(
 
 /// Reads every note in a meta document.
 pub(crate) fn all_notes(meta: &MetaDoc, workspace_id: Uuid) -> Vec<NoteMeta> {
-    let txn = meta.doc.transact();
-    let keys: Vec<String> = meta.notes.keys(&txn).map(str::to_owned).collect();
+    notes_in(&meta.notes, &meta.doc.transact(), workspace_id)
+}
+
+fn notes_in<T: ReadTxn>(notes: &MapRef, txn: &T, workspace_id: Uuid) -> Vec<NoteMeta> {
+    let keys: Vec<String> = notes.keys(txn).map(str::to_owned).collect();
     keys.iter()
         .filter_map(|k| Uuid::parse_str(k).ok())
-        .filter_map(|id| read_note(&meta.notes, &txn, workspace_id, id))
+        .filter_map(|id| read_note(notes, txn, workspace_id, id))
         .collect()
 }
 
-fn read_folders(meta: &MetaDoc) -> Vec<Folder> {
-    let txn = meta.doc.transact();
-    let keys: Vec<String> = meta.folders.keys(&txn).map(str::to_owned).collect();
+fn folders_in<T: ReadTxn>(folders: &MapRef, txn: &T) -> Vec<Folder> {
+    let keys: Vec<String> = folders.keys(txn).map(str::to_owned).collect();
     keys.iter()
         .filter_map(|k| {
             let id = Uuid::parse_str(k).ok()?;
-            let m = child_map(&meta.folders, &txn, k)?;
+            let m = child_map(folders, txn, k)?;
             Some(Folder {
                 id,
-                name: get_str(&m, &txn, "name").unwrap_or_default(),
-                parent_id: get_id(&m, &txn, "parent_id"),
-                created_at: get_int(&m, &txn, "created_at").unwrap_or(0),
-                deleted_at: get_int(&m, &txn, "deleted_at"),
+                name: get_str(&m, txn, "name").unwrap_or_default(),
+                parent_id: get_id(&m, txn, "parent_id"),
+                order: get_order(&m, txn),
+                created_at: get_int(&m, txn, "created_at").unwrap_or(0),
+                deleted_at: get_int(&m, txn, "deleted_at"),
             })
         })
         .collect()
@@ -339,24 +360,39 @@ pub(crate) fn create_workspace(
     })
 }
 
+/// Fields of a new note entry.
+pub(crate) struct NewNote<'a> {
+    pub title: &'a str,
+    pub folder_id: Option<Uuid>,
+    pub in_inbox: bool,
+}
+
+/// Creates a note entry at `pos` in its folder. Returns every note whose metadata changed,
+/// including the new one.
 pub(crate) fn create_note(
     txn: &mut TransactionMut,
     meta: &MetaDoc,
+    workspace_id: Uuid,
     note_id: Uuid,
-    folder_id: Option<Uuid>,
-    in_inbox: bool,
+    note: &NewNote<'_>,
+    pos: Position,
     now: i64,
-) {
+) -> Result<Vec<Uuid>> {
+    require_live_folder(txn, meta, note.folder_id)?;
+    let (key, mut touched) = place_note(txn, meta, workspace_id, note_id, note.folder_id, pos)?;
     let entry = MapPrelim::from([
-        ("title", Any::from("")),
-        ("folder_id", opt_id(folder_id)),
+        ("title", Any::from(note.title)),
+        ("folder_id", opt_id(note.folder_id)),
         ("pinned", Any::Bool(false)),
-        ("in_inbox", Any::Bool(in_inbox)),
+        ("in_inbox", Any::Bool(note.in_inbox)),
+        ("order", Any::from(key.as_str())),
         ("created_at", int(now)),
         ("updated_at", int(now)),
         ("deleted_at", Any::Null),
     ]);
     meta.notes.insert(txn, note_id.to_string(), entry);
+    touched.push(note_id);
+    Ok(touched)
 }
 
 pub(crate) fn patch_note(
@@ -413,6 +449,7 @@ pub(crate) fn touch_note(
     Ok(true)
 }
 
+/// Creates a folder as the last child of `parent`. Returns its order key.
 pub(crate) fn create_folder(
     txn: &mut TransactionMut,
     meta: &MetaDoc,
@@ -420,14 +457,26 @@ pub(crate) fn create_folder(
     name: &str,
     parent_id: Option<Uuid>,
     now: i64,
-) {
+) -> Result<String> {
+    require_live_folder(txn, meta, parent_id)?;
+    let pairs: Vec<(Uuid, Option<String>)> = live_folders_in(&meta.folders, txn)
+        .into_iter()
+        .filter(|f| f.parent_id == parent_id)
+        .map(|f| (f.id, f.order))
+        .collect();
+    let (key, assigned) = place(&pairs, Position::Last);
+    for (id, k) in assigned {
+        folder_map(&meta.folders, txn, id)?.insert(txn, "order", k);
+    }
     let entry = MapPrelim::from([
         ("name", Any::from(name)),
         ("parent_id", opt_id(parent_id)),
+        ("order", Any::from(key.as_str())),
         ("created_at", int(now)),
         ("deleted_at", Any::Null),
     ]);
     meta.folders.insert(txn, folder_id.to_string(), entry);
+    Ok(key)
 }
 
 pub(crate) fn rename_folder(
@@ -440,7 +489,8 @@ pub(crate) fn rename_folder(
     Ok(())
 }
 
-/// Tombstones a folder and moves its live notes out of it. Returns the moved notes.
+/// Tombstones a folder. Its live subfolders and notes move to the folder's own parent.
+/// Returns the moved notes.
 pub(crate) fn delete_folder(
     txn: &mut TransactionMut,
     meta: &MetaDoc,
@@ -448,37 +498,262 @@ pub(crate) fn delete_folder(
     folder_id: Uuid,
     now: i64,
 ) -> Result<Vec<Uuid>> {
-    folder_map(&meta.folders, txn, folder_id)?.insert(txn, "deleted_at", int(now));
-    let keys: Vec<String> = meta.notes.keys(txn).map(str::to_owned).collect();
+    let target = folder_map(&meta.folders, txn, folder_id)?;
+    // Read the tree before the tombstone: afterwards the children would count as top level.
+    let live = live_folders_in(&meta.folders, txn);
+    let parent = live
+        .iter()
+        .find(|f| f.id == folder_id)
+        .and_then(|f| f.parent_id);
+    target.insert(txn, "deleted_at", int(now));
+    for child in live.iter().filter(|f| f.parent_id == Some(folder_id)) {
+        folder_map(&meta.folders, txn, child.id)?.insert(txn, "parent_id", opt_id(parent));
+    }
     let mut moved = Vec::new();
-    for key in keys {
-        let Ok(id) = Uuid::parse_str(&key) else {
-            continue;
-        };
-        let Some(note) = read_note(&meta.notes, txn, workspace_id, id) else {
-            continue;
-        };
+    for note in notes_in(&meta.notes, txn, workspace_id) {
         if note.folder_id == Some(folder_id) && note.deleted_at.is_none() {
-            note_map(&meta.notes, txn, id)?.insert(txn, "folder_id", Any::Null);
-            moved.push(id);
+            note_map(&meta.notes, txn, note.id)?.insert(txn, "folder_id", opt_id(parent));
+            moved.push(note.id);
         }
     }
     Ok(moved)
 }
 
-/// Live folders of a workspace, sorted by name.
-pub(crate) fn live_folders(meta: &MetaDoc) -> Vec<Folder> {
-    let mut folders: Vec<Folder> = read_folders(meta)
+/// Where to put an item among its new siblings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "id", rename_all = "camelCase")]
+pub enum Position {
+    /// Before every sibling.
+    First,
+    /// Right after this sibling (falls back to `Last` if it is not a sibling).
+    After(Uuid),
+    /// After every sibling.
+    Last,
+}
+
+fn cmp_order(a: Option<&String>, b: Option<&String>) -> Ordering {
+    match (a, b) {
+        (Some(a), Some(b)) => a.cmp(b),
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => Ordering::Equal,
+    }
+}
+
+/// Display order of sibling notes: by key, then unkeyed ones oldest first.
+pub(crate) fn cmp_notes(a: &NoteMeta, b: &NoteMeta) -> Ordering {
+    cmp_order(a.order.as_ref(), b.order.as_ref())
+        .then(a.created_at.cmp(&b.created_at))
+        .then(a.id.cmp(&b.id))
+}
+
+/// Display order of sibling folders: by key, then unkeyed ones by name.
+pub(crate) fn cmp_folders(a: &Folder, b: &Folder) -> Ordering {
+    cmp_order(a.order.as_ref(), b.order.as_ref())
+        .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        .then(a.id.cmp(&b.id))
+}
+
+/// Replaces stored parents with effective ones: missing/deleted parents become the root, and
+/// each parent cycle is cut at its smallest folder ID. Deterministic for a given state.
+fn resolve_parents(folders: &mut [Folder]) {
+    let live: HashSet<Uuid> = folders.iter().map(|f| f.id).collect();
+    for f in folders.iter_mut() {
+        if f.parent_id.is_some_and(|p| p == f.id || !live.contains(&p)) {
+            f.parent_id = None;
+        }
+    }
+    let mut starts: Vec<Uuid> = live.into_iter().collect();
+    starts.sort_unstable();
+    loop {
+        let parent: HashMap<Uuid, Uuid> = folders
+            .iter()
+            .filter_map(|f| f.parent_id.map(|p| (f.id, p)))
+            .collect();
+        let mut cut = None;
+        'search: for &start in &starts {
+            let mut chain = vec![start];
+            let mut cur = start;
+            while let Some(&p) = parent.get(&cur) {
+                if let Some(pos) = chain.iter().position(|&x| x == p) {
+                    cut = chain[pos..].iter().min().copied();
+                    break 'search;
+                }
+                chain.push(p);
+                cur = p;
+            }
+        }
+        let Some(id) = cut else { break };
+        if let Some(f) = folders.iter_mut().find(|f| f.id == id) {
+            f.parent_id = None;
+        }
+    }
+}
+
+fn live_folders_in<T: ReadTxn>(folders: &MapRef, txn: &T) -> Vec<Folder> {
+    let mut live: Vec<Folder> = folders_in(folders, txn)
         .into_iter()
         .filter(|f| f.deleted_at.is_none())
         .collect();
-    folders.sort_by(|a, b| {
-        a.name
-            .to_lowercase()
-            .cmp(&b.name.to_lowercase())
-            .then(a.id.cmp(&b.id))
-    });
-    folders
+    resolve_parents(&mut live);
+    live.sort_by(cmp_folders);
+    live
+}
+
+/// Live folders of a workspace with effective parents, in display order among siblings.
+pub(crate) fn live_folders(meta: &MetaDoc) -> Vec<Folder> {
+    live_folders_in(&meta.folders, &meta.doc.transact())
+}
+
+/// Computes the key for an item placed at `pos` among `siblings` (in display order, without
+/// the item itself). Siblings that have no key yet get one first, so the requested position is
+/// stable; those assignments are returned too.
+pub(crate) fn place(
+    siblings: &[(Uuid, Option<String>)],
+    pos: Position,
+) -> (String, Vec<(Uuid, String)>) {
+    let mut assigned = Vec::new();
+    let mut keys: Vec<(Uuid, String)> = Vec::with_capacity(siblings.len());
+    for (id, key) in siblings {
+        let key = match key {
+            Some(k) => k.clone(),
+            None => {
+                let k = order::key_between(keys.last().map(|(_, k)| k.as_str()), None);
+                assigned.push((*id, k.clone()));
+                k
+            }
+        };
+        keys.push((*id, key));
+    }
+    let index = match pos {
+        Position::First => 0,
+        Position::Last => keys.len(),
+        Position::After(after) => keys
+            .iter()
+            .position(|(id, _)| *id == after)
+            .map_or(keys.len(), |i| i + 1),
+    };
+    let prev = index.checked_sub(1).and_then(|i| keys.get(i));
+    let next = keys.get(index);
+    let key = order::key_between(prev.map(|(_, k)| k.as_str()), next.map(|(_, k)| k.as_str()));
+    (key, assigned)
+}
+
+/// Effective folder of a note: `None` when its folder is missing or deleted.
+fn effective_folder(note: &NoteMeta, live: &HashSet<Uuid>) -> Option<Uuid> {
+    note.folder_id.filter(|f| live.contains(f))
+}
+
+/// Writes keys for a note placed at `pos` in `folder`. Returns the key and the notes whose
+/// metadata changed (other than `note_id`).
+fn place_note(
+    txn: &mut TransactionMut,
+    meta: &MetaDoc,
+    workspace_id: Uuid,
+    note_id: Uuid,
+    folder: Option<Uuid>,
+    pos: Position,
+) -> Result<(String, Vec<Uuid>)> {
+    let live: HashSet<Uuid> = live_folders_in(&meta.folders, txn)
+        .iter()
+        .map(|f| f.id)
+        .collect();
+    let mut siblings: Vec<NoteMeta> = notes_in(&meta.notes, txn, workspace_id)
+        .into_iter()
+        .filter(|n| {
+            n.id != note_id && n.deleted_at.is_none() && effective_folder(n, &live) == folder
+        })
+        .collect();
+    siblings.sort_by(cmp_notes);
+    let pairs: Vec<(Uuid, Option<String>)> =
+        siblings.into_iter().map(|n| (n.id, n.order)).collect();
+    let (key, assigned) = place(&pairs, pos);
+    let mut touched = Vec::with_capacity(assigned.len());
+    for (id, k) in assigned {
+        note_map(&meta.notes, txn, id)?.insert(txn, "order", k);
+        touched.push(id);
+    }
+    Ok((key, touched))
+}
+
+/// Moves a note into `folder` (`None` = no folder) at `pos`. Returns every note whose metadata
+/// changed, including `note_id`.
+pub(crate) fn move_note(
+    txn: &mut TransactionMut,
+    meta: &MetaDoc,
+    workspace_id: Uuid,
+    note_id: Uuid,
+    folder: Option<Uuid>,
+    pos: Position,
+) -> Result<Vec<Uuid>> {
+    note_map(&meta.notes, txn, note_id)?;
+    require_live_folder(txn, meta, folder)?;
+    let (key, mut touched) = place_note(txn, meta, workspace_id, note_id, folder, pos)?;
+    let m = note_map(&meta.notes, txn, note_id)?;
+    m.insert(txn, "folder_id", opt_id(folder));
+    m.insert(txn, "order", key);
+    touched.push(note_id);
+    Ok(touched)
+}
+
+fn require_live_folder(txn: &TransactionMut, meta: &MetaDoc, folder: Option<Uuid>) -> Result<()> {
+    match folder {
+        Some(id)
+            if !live_folders_in(&meta.folders, txn)
+                .iter()
+                .any(|f| f.id == id) =>
+        {
+            Err(Error::NotFound {
+                kind: "folder",
+                id: id.to_string(),
+            })
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Moves a folder under `parent` (`None` = top level) at `pos`.
+///
+/// Fails with [`Error::InvalidMove`] when `parent` is the folder itself or one of its
+/// descendants.
+pub(crate) fn move_folder(
+    txn: &mut TransactionMut,
+    meta: &MetaDoc,
+    folder_id: Uuid,
+    parent: Option<Uuid>,
+    pos: Position,
+) -> Result<()> {
+    let live = live_folders_in(&meta.folders, txn);
+    if !live.iter().any(|f| f.id == folder_id) {
+        return Err(Error::NotFound {
+            kind: "folder",
+            id: folder_id.to_string(),
+        });
+    }
+    require_live_folder(txn, meta, parent)?;
+    let parents: HashMap<Uuid, Option<Uuid>> = live.iter().map(|f| (f.id, f.parent_id)).collect();
+    let mut cur = parent;
+    while let Some(id) = cur {
+        if id == folder_id {
+            return Err(Error::InvalidMove(
+                "a folder cannot be moved into itself or one of its subfolders".to_owned(),
+            ));
+        }
+        cur = parents.get(&id).copied().flatten();
+    }
+    let pairs: Vec<(Uuid, Option<String>)> = live
+        .into_iter()
+        .filter(|f| f.id != folder_id && f.parent_id == parent)
+        .map(|f| (f.id, f.order))
+        .collect();
+    let (key, assigned) = place(&pairs, pos);
+    for (id, k) in assigned {
+        folder_map(&meta.folders, txn, id)?.insert(txn, "order", k);
+    }
+    let m = folder_map(&meta.folders, txn, folder_id)?;
+    m.insert(txn, "parent_id", opt_id(parent));
+    m.insert(txn, "order", key);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -494,6 +769,128 @@ mod tests {
         let id = new_id();
         let p: NotePatch = serde_json_like(&format!(r#"{{"folderId":"{id}"}}"#));
         assert_eq!(p.folder_id, Some(Some(id)));
+    }
+
+    #[test]
+    fn position_deserializes_from_the_frontend_shape() {
+        let id = new_id();
+        let p: Position = serde_json_like(&format!(r#"{{"kind":"after","id":"{id}"}}"#));
+        assert_eq!(p, Position::After(id));
+        let p: Position = serde_json_like(r#"{"kind":"first"}"#);
+        assert_eq!(p, Position::First);
+        let p: Position = serde_json_like(r#"{"kind":"last"}"#);
+        assert_eq!(p, Position::Last);
+    }
+
+    fn folder(id: Uuid, parent: Option<Uuid>) -> Folder {
+        Folder {
+            id,
+            name: String::new(),
+            parent_id: parent,
+            order: None,
+            created_at: 0,
+            deleted_at: None,
+        }
+    }
+
+    #[test]
+    fn missing_parents_and_cycles_resolve_to_the_root() {
+        let [a, b, c, d] = [new_id(), new_id(), new_id(), new_id()];
+        let gone = new_id();
+        // a → b → c → a is a cycle; d points at a folder that does not exist.
+        let mut folders = vec![
+            folder(a, Some(b)),
+            folder(b, Some(c)),
+            folder(c, Some(a)),
+            folder(d, Some(gone)),
+        ];
+        resolve_parents(&mut folders);
+        let parent = |id| folders.iter().find(|f| f.id == id).unwrap().parent_id;
+        assert_eq!(
+            parent(a),
+            None,
+            "the smallest ID in the cycle becomes top level"
+        );
+        assert_eq!(parent(b), Some(c));
+        assert_eq!(parent(c), Some(a));
+        assert_eq!(parent(d), None);
+    }
+
+    #[test]
+    fn placing_assigns_keys_to_unkeyed_siblings() {
+        let [a, b, c] = [new_id(), new_id(), new_id()];
+        let siblings = vec![(a, Some("V".to_owned())), (b, None), (c, None)];
+        let (key, assigned) = place(&siblings, Position::After(b));
+        assert_eq!(assigned.len(), 2);
+        let kb = &assigned[0].1;
+        let kc = &assigned[1].1;
+        assert!("V" < kb.as_str() && kb < kc);
+        assert!(kb < &key && &key < kc);
+        let (first, _) = place(&siblings, Position::First);
+        assert!(first.as_str() < "V");
+        let (last, _) = place(&siblings, Position::After(new_id()));
+        assert!(&last > kc, "unknown sibling falls back to last");
+    }
+
+    /// Two devices move folders into each other concurrently; after merging both see the same
+    /// acyclic tree.
+    #[test]
+    fn concurrent_moves_that_form_a_cycle_converge() {
+        let base = MetaDoc::open(&[], ClientID::new(1)).unwrap();
+        let (x, y) = (new_id(), new_id());
+        {
+            let mut txn = base.doc.transact_mut();
+            create_folder(&mut txn, &base, x, "x", None, 0).unwrap();
+            create_folder(&mut txn, &base, y, "y", None, 0).unwrap();
+        }
+        let state = docs::encode_state(&base.doc);
+        let one = MetaDoc::open(&state, ClientID::new(2)).unwrap();
+        let two = MetaDoc::open(&state, ClientID::new(3)).unwrap();
+        move_folder(
+            &mut one.doc.transact_mut(),
+            &one,
+            x,
+            Some(y),
+            Position::Last,
+        )
+        .unwrap();
+        move_folder(
+            &mut two.doc.transact_mut(),
+            &two,
+            y,
+            Some(x),
+            Position::Last,
+        )
+        .unwrap();
+        let from_one = docs::encode_state(&one.doc);
+        let from_two = docs::encode_state(&two.doc);
+        two.doc
+            .transact_mut()
+            .apply_update(docs::decode_update(&from_one).unwrap())
+            .unwrap();
+        one.doc
+            .transact_mut()
+            .apply_update(docs::decode_update(&from_two).unwrap())
+            .unwrap();
+        let tree_one = live_folders(&one);
+        assert_eq!(tree_one, live_folders(&two));
+        let roots = tree_one.iter().filter(|f| f.parent_id.is_none()).count();
+        assert_eq!(roots, 1);
+    }
+
+    #[test]
+    fn folders_cannot_move_into_their_descendants() {
+        let meta = MetaDoc::open(&[], ClientID::new(1)).unwrap();
+        let (a, b) = (new_id(), new_id());
+        let mut txn = meta.doc.transact_mut();
+        create_folder(&mut txn, &meta, a, "a", None, 0).unwrap();
+        create_folder(&mut txn, &meta, b, "b", Some(a), 0).unwrap();
+        for target in [a, b] {
+            assert!(matches!(
+                move_folder(&mut txn, &meta, a, Some(target), Position::Last),
+                Err(Error::InvalidMove(_))
+            ));
+        }
     }
 
     fn serde_json_like<T: for<'de> Deserialize<'de>>(s: &str) -> T {

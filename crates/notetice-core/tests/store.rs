@@ -1,7 +1,7 @@
 //! Integration tests for workspaces, notes, folders, and document updates.
 #![allow(clippy::unwrap_used)]
 
-use notetice_core::{NoteFilter, NotePatch, Store};
+use notetice_core::{Error, NoteFilter, NotePatch, Position, Store};
 use uuid::Uuid;
 use yrs::types::xml::XmlFragment;
 use yrs::updates::decoder::Decode;
@@ -141,6 +141,157 @@ fn deleting_a_folder_keeps_its_notes() {
     let note = store.get_note(note.id).unwrap();
     assert_eq!(note.folder_id, None);
     assert_eq!(note.deleted_at, None);
+}
+
+#[test]
+fn deleting_a_nested_folder_moves_its_children_to_its_parent() {
+    let mut store = Store::open_in_memory().unwrap();
+    let ws = store.create_workspace("Personal").unwrap().id;
+    let top = store.create_folder(ws, "Top", None).unwrap();
+    let mid = store.create_folder(ws, "Mid", Some(top.id)).unwrap();
+    let leaf = store.create_folder(ws, "Leaf", Some(mid.id)).unwrap();
+    let note = store.create_note(ws, Some(mid.id), false).unwrap();
+
+    store.delete_folder(ws, mid.id).unwrap();
+    let folders = store.list_folders(ws).unwrap();
+    assert_eq!(folders.len(), 2);
+    assert_eq!(
+        folders.iter().find(|f| f.id == leaf.id).unwrap().parent_id,
+        Some(top.id)
+    );
+    assert_eq!(store.get_note(note.id).unwrap().folder_id, Some(top.id));
+}
+
+fn folder_names(store: &Store, ws: Uuid, parent: Option<Uuid>) -> Vec<String> {
+    store
+        .list_folders(ws)
+        .unwrap()
+        .into_iter()
+        .filter(|f| f.parent_id == parent)
+        .map(|f| f.name)
+        .collect()
+}
+
+#[test]
+fn folders_keep_a_manual_order_and_nest() {
+    let mut store = Store::open_in_memory().unwrap();
+    let ws = store.create_workspace("Personal").unwrap().id;
+    let c = store.create_folder(ws, "C", None).unwrap();
+    let a = store.create_folder(ws, "A", None).unwrap();
+    let b = store.create_folder(ws, "B", None).unwrap();
+    // Creation order, not name order.
+    assert_eq!(folder_names(&store, ws, None), ["C", "A", "B"]);
+
+    store.move_folder(ws, b.id, None, Position::First).unwrap();
+    assert_eq!(folder_names(&store, ws, None), ["B", "C", "A"]);
+    store
+        .move_folder(ws, b.id, None, Position::After(c.id))
+        .unwrap();
+    assert_eq!(folder_names(&store, ws, None), ["C", "B", "A"]);
+
+    store
+        .move_folder(ws, a.id, Some(c.id), Position::Last)
+        .unwrap();
+    assert_eq!(folder_names(&store, ws, None), ["C", "B"]);
+    assert_eq!(folder_names(&store, ws, Some(c.id)), ["A"]);
+
+    let err = store
+        .move_folder(ws, c.id, Some(a.id), Position::Last)
+        .unwrap_err();
+    assert!(matches!(err, Error::InvalidMove(_)));
+    let err = store
+        .move_folder(ws, c.id, Some(Uuid::now_v7()), Position::Last)
+        .unwrap_err();
+    assert!(matches!(err, Error::NotFound { .. }));
+}
+
+fn note_order(store: &Store, ws: Uuid, folder: Option<Uuid>) -> Vec<Uuid> {
+    let mut notes: Vec<_> = store
+        .list_notes(ws, NoteFilter::All)
+        .unwrap()
+        .into_iter()
+        .filter(|n| n.folder_id == folder)
+        .collect();
+    notes.sort_by(|a, b| a.order.cmp(&b.order).then(a.id.cmp(&b.id)));
+    ids(&notes)
+}
+
+#[test]
+fn notes_move_between_folders_and_reorder() {
+    let mut store = Store::open_in_memory().unwrap();
+    let ws = store.create_workspace("Personal").unwrap().id;
+    let folder = store.create_folder(ws, "Ideas", None).unwrap();
+    let n1 = store.create_note(ws, None, false).unwrap();
+    let n2 = store.create_note(ws, None, false).unwrap();
+    let n3 = store.create_note(ws, Some(folder.id), false).unwrap();
+    assert!(n1.order.is_some());
+    assert_eq!(note_order(&store, ws, None), [n1.id, n2.id]);
+
+    store.move_note(n2.id, None, Position::First).unwrap();
+    assert_eq!(note_order(&store, ws, None), [n2.id, n1.id]);
+
+    let moved = store
+        .move_note(n1.id, Some(folder.id), Position::First)
+        .unwrap();
+    assert_eq!(moved.folder_id, Some(folder.id));
+    assert_eq!(note_order(&store, ws, Some(folder.id)), [n1.id, n3.id]);
+    assert_eq!(
+        ids(&store.list_notes(ws, NoteFilter::Folder(folder.id)).unwrap()).len(),
+        2
+    );
+
+    // The order survives an index rebuild (it lives in the meta document).
+    store.rebuild_index().unwrap();
+    assert_eq!(note_order(&store, ws, Some(folder.id)), [n1.id, n3.id]);
+}
+
+#[test]
+fn duplicating_a_note_copies_its_content() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("notetice.db");
+    let mut store = Store::open(&path).unwrap();
+    let ws = store.create_workspace("Personal").unwrap().id;
+    let folder = store.create_folder(ws, "Ideas", None).unwrap();
+    let note = store.create_note(ws, None, false).unwrap();
+    let after = store.create_note(ws, None, false).unwrap();
+    store
+        .update_note_meta(
+            note.id,
+            &NotePatch {
+                title: Some("Plan".to_owned()),
+                ..NotePatch::default()
+            },
+        )
+        .unwrap();
+    let state = store.load_doc(note.id).unwrap();
+    store
+        .apply_local_update(note.id, &editor_edit(&state, "zebra crossing"))
+        .unwrap();
+
+    let copy = store.duplicate_note(note.id, None).unwrap();
+    assert_ne!(copy.id, note.id);
+    assert_eq!(copy.title, "Plan (copy)");
+    assert_eq!(note_order(&store, ws, None), [note.id, copy.id, after.id]);
+    assert_eq!(
+        doc_text(&store.load_doc(copy.id).unwrap()),
+        "zebra crossing"
+    );
+    assert!(fts_body(&path, copy.id).contains("zebra"));
+    let hits = store.search(ws, "zebra", 10).unwrap();
+    assert_eq!(hits.len(), 2);
+
+    // Editing the copy leaves the original alone.
+    let copy_state = store.load_doc(copy.id).unwrap();
+    store
+        .apply_local_update(copy.id, &editor_edit(&copy_state, " only here"))
+        .unwrap();
+    assert_eq!(
+        doc_text(&store.load_doc(note.id).unwrap()),
+        "zebra crossing"
+    );
+
+    let elsewhere = store.duplicate_note(note.id, Some(folder.id)).unwrap();
+    assert_eq!(elsewhere.folder_id, Some(folder.id));
 }
 
 #[test]
