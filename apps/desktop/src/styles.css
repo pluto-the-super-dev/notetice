@@ -140,23 +140,33 @@ kbd {
   scrollbar-color: var(--rule) transparent;
 }
 
-/* Layout */
+/* Layout: ink sidebar, then the editor column (tabs over the proof sheet). */
 
 .app {
-  --sidebar-w: 232px;
-  --list-w: 300px;
+  --sidebar-w: 260px;
+  /* Height of the title bar row: the sidebar's top strip and the tab strip. */
+  --titlebar-h: 32px;
+  /* Where the titlebar controls start: right of the macOS traffic lights. */
+  --controls-left: var(--space-3);
+  /* Three 24px buttons with 2px gaps. */
+  --controls-w: 76px;
   display: grid;
-  grid-template-columns: var(--sidebar-w) var(--list-w) minmax(0, 1fr);
+  grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
   height: 100%;
   transition: grid-template-columns 240ms var(--ease-out);
 }
 
-.app[data-sidebar="collapsed"] {
-  --sidebar-w: 0px;
+.app[data-platform="mac"]:not([data-fullscreen]) {
+  --controls-left: 84px;
 }
 
-.app[data-list="collapsed"] {
-  --list-w: 0px;
+/* Full screen: no traffic lights, so the controls sit in the corner with room around them. */
+.app[data-fullscreen] {
+  --titlebar-h: 40px;
+}
+
+.app[data-sidebar="collapsed"] {
+  --sidebar-w: 0px;
 }
 
 .pane-slot {
@@ -174,12 +184,20 @@ kbd {
   visibility: hidden;
 }
 
+.main-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--stock);
+}
+
 /* Sidebar: the ink */
 
 .sidebar {
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
+  gap: var(--space-3);
   min-height: 0;
   padding: 0 var(--space-3) var(--space-3);
   background: var(--ink);
@@ -251,16 +269,348 @@ kbd {
   color: var(--on-ink-muted);
 }
 
+.sidebar-scroll {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  /* Scrollbar at the sidebar edge, content keeps its inset. */
+  margin: 0 calc(-1 * var(--space-3));
+  padding: var(--space-1) var(--space-3) 0;
+  overflow-y: auto;
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+/* The tree section takes the remaining height so its empty end is a drop target. */
+.sidebar-scroll > .section:last-child {
+  flex: 1;
+}
+
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 24px;
+  margin-bottom: var(--space-1);
+}
+
+.section-toggle,
+.section-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: 24px;
+  padding: 0 var(--space-2) 0 var(--space-1);
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--on-ink-muted);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+}
+
+.section-heading {
+  padding-left: var(--space-2);
+  margin-bottom: var(--space-1);
+}
+
+.section-toggle:hover {
+  background: var(--ink-hover);
+  color: var(--on-ink);
+}
+
+.section-chevron {
+  transition: transform 160ms var(--ease-out);
+}
+
+.section-toggle[aria-expanded="true"] .section-chevron {
+  transform: rotate(90deg);
+}
+
+.section-count {
+  margin-left: var(--space-1);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.section-actions {
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 120ms var(--ease-out);
+}
+
+.section:hover .section-actions,
+.section-actions:focus-within {
+  opacity: 1;
+}
+
+.section-empty {
+  padding: var(--space-1) var(--space-2) var(--space-1) 24px;
+  color: var(--on-ink-muted);
+  font-size: 13px;
+  text-wrap: pretty;
+}
+
+.note-links,
+.results {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Rows on ink: Pinned, Inbox, search results, and the tree share one shape. */
+
+.note-link,
+.tree-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  height: 28px;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--on-ink-muted);
+  text-align: left;
+}
+
+.note-link {
+  padding: 0 var(--space-2) 0 24px;
+}
+
+.note-link:hover,
+.tree-row:hover,
+.result:hover {
+  background: var(--ink-hover);
+  color: var(--on-ink);
+}
+
+.note-link[aria-current="page"],
+.tree-row[aria-current="page"],
+.result[aria-current="page"] {
+  background: var(--ink-current);
+  color: var(--on-ink);
+  font-weight: 500;
+}
+
+.note-link svg,
+.tree-icon {
+  flex: none;
+}
+
+.note-link-title,
+.tree-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.note-link-title.untitled,
+.tree-label.untitled,
+.result-title.untitled {
+  font-style: italic;
+  font-weight: 400;
+}
+
+.result {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: var(--space-2);
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--on-ink-muted);
+  text-align: left;
+}
+
+.result-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--on-ink);
+  font-weight: 500;
+}
+
+.result-snippet {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.result-snippet mark {
+  border-radius: 2px;
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+/* The tree */
+
+.folder-form {
+  display: flex;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.folder-form input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--on-ink-muted);
+  border-radius: var(--radius);
+  background: var(--ink-hover);
+  color: var(--on-ink);
+  outline: none;
+}
+
+.tree {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.tree-row {
+  position: relative;
+  gap: var(--space-1);
+  padding: 0 var(--space-1) 0 calc(var(--space-1) + var(--depth) * 16px);
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.sidebar .tree-row:focus-visible {
+  outline-offset: -2px;
+}
+
+.tree-twisty {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+}
+
+.tree-row[data-kind="folder"] .tree-twisty {
+  transition: transform 160ms var(--ease-out);
+}
+
+.tree-row[aria-expanded="true"] .tree-twisty {
+  transform: rotate(90deg);
+}
+
+.tree-icon {
+  display: inline-flex;
+  margin-right: var(--space-1);
+}
+
+.tree-actions {
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+}
+
+.tree-row:hover .tree-actions,
+.tree-row:focus-visible .tree-actions {
+  opacity: 1;
+}
+
+.icon-button.tree-action {
+  width: 20px;
+  height: 20px;
+}
+
+/* Cut items wait to be pasted: drawn with a dashed line, like a pending proof. */
+.tree-row[data-cut] {
+  outline: 1px dashed var(--on-ink-muted);
+  outline-offset: -1px;
+}
+
+/* Drop targets: an amber rule between rows, or an amber outline around a folder. */
+.tree-row[data-drop="before"]::before,
+.tree-row[data-drop="after"]::after,
+.tree-end[data-drop]::before {
+  content: "";
+  position: absolute;
+  left: calc(var(--space-1) + var(--depth, 0) * 16px);
+  right: var(--space-1);
+  height: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+.tree-row[data-drop="before"]::before {
+  top: -1.5px;
+}
+
+.tree-row[data-drop="after"]::after {
+  bottom: -1.5px;
+}
+
+.tree-end[data-drop]::before {
+  top: 0;
+}
+
+.tree-row[data-drop="inside"] {
+  background: var(--ink-hover);
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.tree-end {
+  position: relative;
+  flex: 1;
+  min-height: var(--space-8);
+}
+
+.tree-empty {
+  padding: var(--space-1) var(--space-2) var(--space-1)
+    calc(var(--space-1) + var(--depth) * 16px + 24px);
+  color: var(--on-ink-muted);
+  font-size: 13px;
+}
+
+.tree-adding {
+  height: auto;
+  padding-top: 2px;
+  padding-bottom: 2px;
+}
+
+.tree-adding .folder-form,
+.tree-row .folder-form {
+  flex: 1;
+}
+
+.tree-row .folder-form input,
+.tree-adding .folder-form input {
+  height: 24px;
+}
+
+/* Bottom of the sidebar */
+
 .nav {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
-  min-height: 0;
-}
-
-.sidebar > .nav:not(.nav-bottom) {
-  flex: 1;
-  overflow-y: auto;
 }
 
 .nav-bottom {
@@ -282,15 +632,10 @@ kbd {
   text-align: left;
 }
 
-.nav-item:hover {
+.nav-item:hover,
+.nav-item[aria-expanded="true"] {
   background: var(--ink-hover);
   color: var(--on-ink);
-}
-
-.nav-item[aria-current="page"] {
-  background: var(--ink-current);
-  color: var(--on-ink);
-  font-weight: 500;
 }
 
 .nav-label {
@@ -301,102 +646,204 @@ kbd {
   white-space: nowrap;
 }
 
-.nav-section {
+.nav-count {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Menus and the Trash panel: raised stock that floats over everything, like BlockNote's
+   menus. */
+
+.menu,
+.trash-panel {
+  position: fixed;
+  z-index: 30;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--stock-raised);
+  color: var(--text);
+  box-shadow: 0 4px 16px var(--shadow-color);
+}
+
+.menu {
+  min-width: 208px;
+  padding: var(--space-1);
+  animation: pop-in 160ms var(--ease-out);
+}
+
+.sidebar .menu :focus-visible,
+.sidebar .trash-panel :focus-visible {
+  outline-color: var(--accent);
+}
+
+.menu-item {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  margin-top: var(--space-5);
-  padding: 0 0 var(--space-1) var(--space-2);
-}
-
-.nav-heading {
-  font-size: 12px;
-  line-height: 16px;
-  font-weight: 600;
-  color: var(--on-ink-muted);
-}
-
-.folder-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.folder-row {
-  position: relative;
-}
-
-.folder-row .nav-item {
-  padding-right: var(--space-8);
-}
-
-.folder-delete {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  opacity: 0;
-}
-
-.folder-row:hover .folder-delete,
-.folder-delete:focus-visible {
-  opacity: 1;
-}
-
-.folder-form {
-  display: flex;
-  gap: var(--space-1);
-}
-
-.folder-form input {
-  flex: 1;
-  min-width: 0;
-  height: 32px;
+  gap: var(--space-2);
+  width: 100%;
+  height: 28px;
   padding: 0 var(--space-2);
-  border: 1px solid var(--on-ink-muted);
-  border-radius: var(--radius);
-  background: var(--ink-hover);
-  color: var(--on-ink);
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--text);
+  font-size: 13px;
+  text-align: left;
+}
+
+.menu-item svg {
+  flex: none;
+  color: var(--menu-icon, var(--text-muted));
+}
+
+.menu-item:hover,
+.menu-item:focus-visible {
+  background: var(--row-hover);
   outline: none;
 }
 
-.nav-empty {
-  padding: var(--space-1) var(--space-2);
-  color: var(--on-ink-muted);
+.menu-item.danger:hover,
+.menu-item.danger:focus-visible {
+  --menu-icon: var(--danger);
+  color: var(--danger);
+}
+
+.menu-item:disabled {
+  background: none;
+  color: var(--text-muted);
+  cursor: default;
+}
+
+.menu-label {
+  flex: 1;
+}
+
+.menu-hint {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.menu-separator {
+  margin: var(--space-1) 0;
+  border: 0;
+  border-top: 1px solid var(--rule);
+}
+
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+.trash-panel {
+  display: flex;
+  flex-direction: column;
+  width: 320px;
+  max-height: min(420px, 70vh);
+  animation: pop-in 160ms var(--ease-out);
+}
+
+.trash-panel-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-3) var(--space-4) var(--space-2);
+  border-bottom: 1px solid var(--rule);
+}
+
+.trash-panel-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.trash-panel-note,
+.trash-panel-empty {
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.trash-panel-empty {
+  padding: var(--space-4);
   font-size: 13px;
 }
 
-/* Title bar: the window has an overlay title bar on macOS, so the top of every pane is a drag
-   region and the sidebar toggle sits right of the traffic lights. */
+.trash-list {
+  margin: 0;
+  padding: var(--space-1);
+  overflow-y: auto;
+  list-style: none;
+}
+
+.trash-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.trash-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  height: 32px;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  text-align: left;
+}
+
+.trash-open:hover,
+.trash-open[aria-current="page"] {
+  background: var(--row-hover);
+}
+
+.trash-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  /* Struck through: the line, not a hue, says it is deleted. */
+  text-decoration: line-through;
+  text-decoration-color: var(--text-muted);
+}
+
+.trash-title.untitled {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.trash-date {
+  flex: none;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Title bar: the window has an overlay title bar on macOS, so the top row of every pane is a
+   drag region and the controls (sidebar, Inbox, New note) sit right of the traffic lights, or
+   in the corner in full screen. */
 
 .titlebar-strip {
   flex: none;
-  height: 32px;
-}
-
-.list-strip {
-  display: none;
-}
-
-.app[data-sidebar="collapsed"] .list-strip {
-  display: block;
+  height: var(--titlebar-h);
 }
 
 .titlebar-controls {
   position: fixed;
   top: 0;
-  left: var(--space-3);
+  left: var(--controls-left);
   z-index: 10;
   display: flex;
   align-items: center;
+  gap: 2px;
   /* Centred on the macOS traffic lights (measured centre: 15.75px from the top). */
-  height: 32.5px;
-}
-
-.app[data-platform="mac"] .titlebar-controls {
-  left: 84px;
+  height: var(--titlebar-h);
 }
 
 .titlebar-button {
@@ -410,6 +857,10 @@ kbd {
   color: var(--on-ink);
 }
 
+.app[data-sidebar="open"] .titlebar-controls :focus-visible {
+  outline-color: var(--on-ink);
+}
+
 .app[data-sidebar="collapsed"] .titlebar-button {
   color: var(--text-muted);
 }
@@ -417,6 +868,133 @@ kbd {
 .app[data-sidebar="collapsed"] .titlebar-button:hover {
   background: var(--stock-sunk);
   color: var(--text);
+}
+
+/* Tabs: list stock strip; the active tab is cut from the same sheet as the editor below. */
+
+.tab-strip {
+  flex: none;
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-1);
+  height: var(--titlebar-h);
+  padding: 0 var(--space-2);
+  border-bottom: 1px solid var(--rule);
+  background: var(--stock-list);
+}
+
+.app[data-sidebar="collapsed"] .tab-strip {
+  padding-left: calc(var(--controls-left) + var(--controls-w) + var(--space-3));
+}
+
+.tabs {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  min-width: 0;
+  height: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 0 1 200px;
+  min-width: 112px;
+  height: 28px;
+  margin-bottom: -1px;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: var(--radius) var(--radius) 0 0;
+  color: var(--text-muted);
+}
+
+.tab:hover {
+  background: var(--row-hover);
+  color: var(--text);
+}
+
+.tab[data-active] {
+  z-index: 1;
+  height: 29px;
+  border-color: var(--rule);
+  background: var(--stock);
+  color: var(--text);
+}
+
+.tab-button {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 100%;
+  padding: 0 var(--space-1) 0 var(--space-3);
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: 13px;
+  text-align: left;
+}
+
+.tab-button svg {
+  flex: none;
+}
+
+.tab-button:focus-visible {
+  outline-offset: -3px;
+}
+
+.tab-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tab[data-active] .tab-title {
+  font-weight: 500;
+}
+
+.tab-title.untitled {
+  font-style: italic;
+}
+
+.tab[data-trashed] .tab-title {
+  text-decoration: line-through;
+  text-decoration-color: var(--text-muted);
+}
+
+.tab-close {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin-right: var(--space-1);
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--text-muted);
+  opacity: 0;
+}
+
+.tab:hover .tab-close,
+.tab[data-active] .tab-close {
+  opacity: 1;
+}
+
+.tab-close:hover {
+  background: var(--stock-sunk);
+  color: var(--text);
+}
+
+.icon-button.tab-new {
+  flex: none;
+  align-self: center;
+  width: 24px;
+  height: 24px;
 }
 
 /* Buttons */
@@ -475,150 +1053,10 @@ kbd {
   border-color: var(--text-muted);
 }
 
-/* Note list */
-
-.list-pane {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  border-right: 1px solid var(--rule);
-  background: var(--stock-list);
-}
-
-.list-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-5) var(--space-4) var(--space-3);
-}
-
-.list-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-}
-
-.list-title {
-  font-size: 17px;
-  line-height: 24px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  overflow-wrap: anywhere;
-}
-
-.list-count {
-  color: var(--text-muted);
-  font-size: 12px;
-  line-height: 16px;
-  font-variant-numeric: tabular-nums;
-}
-
-.list-empty {
-  text-wrap: pretty;
-  padding: var(--space-6) var(--space-4);
-  color: var(--text-muted);
-  max-width: 32ch;
-}
-
-.note-list {
-  flex: 1;
-  margin: 0;
-  padding: 0 var(--space-2) var(--space-4);
-  overflow-y: auto;
-  list-style: none;
-}
-
-.note-row {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  width: 100%;
-  padding: var(--space-3);
-  border: 0;
-  border-bottom: 1px solid var(--rule);
-  background: none;
-  text-align: left;
-}
-
-.note-list li:last-child .note-row {
-  border-bottom-color: transparent;
-}
-
-.note-row:hover {
-  background: var(--row-hover);
-  border-radius: var(--radius);
-}
-
-.note-row[aria-current="true"] {
-  background: var(--accent-soft);
-  border-radius: var(--radius);
-  border-bottom-color: transparent;
-}
-
-.note-row-top {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-3);
-}
-
-.note-row-title {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 500;
-}
-
-.note-row-title.untitled {
-  color: var(--text-muted);
-  font-weight: 400;
-}
-
-.note-row[aria-current="true"] .note-row-title {
-  color: var(--accent);
-}
-
-.note-row-date {
-  flex: none;
-  color: var(--text-muted);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
-
-.note-row-snippet {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  color: var(--text-muted);
-  font-size: 13px;
-}
-
-.note-row-snippet mark {
-  background: var(--accent-soft);
-  color: var(--text);
-  border-radius: 2px;
-}
-
-.note-row-flags {
-  display: flex;
-  gap: var(--space-3);
-  color: var(--text-muted);
-  font-size: 12px;
-  line-height: 16px;
-}
-
-.flag {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-}
-
 /* Editor: the proof sheet */
 
 .editor-pane {
+  flex: 1;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -647,33 +1085,34 @@ kbd {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-4);
-  height: 48px;
-  padding: 0 var(--space-4);
-  border-bottom: 1px solid var(--rule);
+  height: 40px;
+  padding: 0 var(--space-3) 0 var(--space-4);
 }
 
-.app[data-sidebar="collapsed"][data-list="collapsed"] .editor-toolbar {
-  padding-left: 56px;
+.breadcrumb {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: 13px;
+  white-space: nowrap;
 }
 
-.app[data-platform="mac"][data-sidebar="collapsed"][data-list="collapsed"] .editor-toolbar {
-  padding-left: 128px;
+.crumb {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.crumb + .crumb::before {
+  content: "/";
+  padding: 0 var(--space-2);
+  color: var(--rule);
 }
 
 .toolbar-actions {
   display: flex;
   align-items: center;
   gap: var(--space-1);
-}
-
-.folder-select select {
-  height: 28px;
-  max-width: 180px;
-  margin-right: var(--space-2);
-  padding: 0 var(--space-2);
-  border: 1px solid var(--rule);
-  border-radius: var(--radius);
-  background: var(--stock-raised);
 }
 
 .trash-banner {
@@ -875,7 +1314,6 @@ kbd {
 
 @media (max-width: 900px) {
   .app {
-    --sidebar-w: 200px;
-    --list-w: 240px;
+    --sidebar-w: 232px;
   }
 }

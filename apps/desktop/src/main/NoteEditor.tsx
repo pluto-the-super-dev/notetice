@@ -7,7 +7,6 @@ import { Inbox, Pin, RotateCcw, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { attachmentUrl, resolveFileUrl } from "../lib/attachments";
 import {
-  type Folder,
   type NoteMeta,
   type NotePatch,
   saveAttachment,
@@ -23,7 +22,6 @@ const TITLE_SAVE_DELAY_MS = 400;
 
 interface NoteEditorProps {
   note: NoteMeta;
-  folders: Folder[];
   autoFocusTitle: boolean;
   onPatch: (patch: NotePatch) => void;
   onDelete: () => void;
@@ -82,7 +80,12 @@ export function NoteEditor(props: NoteEditorProps) {
         : "saved";
 
   return (
-    <article className="editor-pane" aria-label={note.title || "Untitled note"}>
+    <article
+      className="editor-pane"
+      id="editor-panel"
+      role="tabpanel"
+      aria-label={note.title || "Untitled note"}
+    >
       <div className="editor-toolbar" data-tauri-drag-region>
         <div className="toolbar-actions">{props.toolbarStart}</div>
         <div className="toolbar-actions">
@@ -93,20 +96,6 @@ export function NoteEditor(props: NoteEditorProps) {
             </button>
           ) : (
             <>
-              <label className="folder-select">
-                <span className="visually-hidden">Folder</span>
-                <select
-                  value={note.folderId ?? ""}
-                  onChange={(e) => props.onPatch({ folderId: e.target.value || null })}
-                >
-                  <option value="">No folder</option>
-                  {props.folders.map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
               <button
                 type="button"
                 className="icon-button"
