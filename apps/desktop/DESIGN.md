@@ -253,6 +253,23 @@ On the list-stock strip: tabs 28px tall, 112 to 200px wide, 6px top corners, mut
 ### Menus and the Trash panel
 Raised stock with a 1px rule border, 6px radius, and the toast lift; 4px inner padding, 28px items at 13px with a muted 16px icon and a right-aligned tabular shortcut hint; destructive items turn Proof Red on hover or focus. They open with a 160ms rise of 4px on the out-expo curve. The Trash panel lists trashed titles struck through with their tabular dates and a Restore icon button.
 
+### Comments
+- **Page comments** sit between the title and the body, inset 54px like the title: each thread is a raised-stock card with a 1px rule border and 6px radius (BlockNote's thread UI inside, flattened), avatars are initials in paper cream on the brand's near-black ink, drawn locally. A thread opened from the Inbox gets the 2px amber focus outline. "Add a comment" is a quiet muted text button, visible on hover of the sheet or when threads exist; its composer is a raised-stock textarea with Cancel and an ink "Comment" button (Cmd+Enter posts).
+- **Inline comments** mark the commented text with Amber Wash and a 2px amber underline (3px when selected); orphaned marks (deleted threads) are not drawn. The formatting toolbar carries BlockNote's "Add comment".
+- **Comment count** in the editor toolbar: message icon plus a tabular count of open threads; it scrolls to the page comments.
+
+### Inbox (on ink)
+Rows of 20px initials avatar, then "Author commented on/replied on Note" (author and note in on-ink), a two-line excerpt, and a tabular time. Unread rows set author and note at 600: weight, not colour, carries unread. The section count is the unread count.
+
+### Name sheet
+First launch (and "Change your name" from the workspace row menu): a 400px column on stock with the logo, Headline title, muted help text, a 40px raised-stock field with the amber focus ring, and an ink primary button. Renaming shows the same sheet over a 92% stock veil.
+
+### Primary button
+The one primary action on a surface is solid ink on stock (text colour fill, stock text); hover steps to muted type. Everything else stays the raised-stock default.
+
+### Collaboration cursor colour
+The editor sends `#b97a1c` (the light-mode Press Amber as hex) as this user's cursor colour to collaborators. It is data for other people's screens, not a CSS colour in this UI.
+
 ### Toast
 Ink chip at the bottom centre, 8px / 16px padding, 6px radius, the toast-lift shadow, rising 8px into place over 260ms on the out-expo curve.
 

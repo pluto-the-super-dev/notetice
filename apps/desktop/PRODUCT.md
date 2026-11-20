@@ -22,9 +22,10 @@ Notion-like block editing with local-first ownership and serverless folder sync 
 
 ## Operating Context
 
-- Main window: sidebar (search, Pinned, Inbox, a tree of nested folders and notes, Trash) and an editor with tabs, each tab a note with a separate title above block content (headings, paragraphs, checklists, lists, code, quotes).
-- Quick window (Phase 2): always-on-top window from a global shortcut for pinned notes and quick capture into the Inbox.
+- Main window: sidebar (search, Pinned, Inbox of comments from other people, a tree of nested folders and notes, Trash) and an editor with tabs, each tab a note with a separate title above block content (headings, paragraphs, checklists, lists, code, quotes).
+- Quick window (Phase 2): always-on-top window from a global shortcut for pinned notes and quick capture straight into a chosen page (no Inbox stop).
 - Markdown export per note and per workspace.
+- Comments: inline (on selected text) and page-level (under the title). Each person has a name chosen on first launch.
 
 ## Capabilities and Constraints
 
