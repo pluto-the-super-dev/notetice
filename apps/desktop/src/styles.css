@@ -1218,6 +1218,11 @@ kbd {
   color: var(--text-muted);
 }
 
+.toolbar-start {
+  min-width: 0;
+  gap: var(--space-2);
+}
+
 .title-row .regmark {
   position: absolute;
   top: 10px;
@@ -1229,6 +1234,11 @@ kbd {
   fill: none;
   stroke: currentColor;
   stroke-width: 1.25;
+}
+
+/* Compact copies (toolbar, tabs) are drawn with a heavier line so they stay legible small. */
+.regmark[data-compact] svg {
+  stroke-width: 1.75;
 }
 
 .regmark-ring {

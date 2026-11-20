@@ -1,14 +1,17 @@
-import { FileText, Plus, X } from "lucide-react";
+import { Plus, X } from "lucide-react";
 import type { KeyboardEvent } from "react";
 import { displayTitle } from "../lib/format";
 import type { NoteMeta, Uuid } from "../lib/ipc";
+import type { SaveState } from "../lib/noteSync";
 import type { Tab } from "../lib/tabs";
 import { MOD } from "./noteActions";
+import { RegMark, SAVE_LABEL } from "./RegMark";
 
 interface TabBarProps {
   tabs: Tab[];
   activeId: string;
   noteById: (id: Uuid) => NoteMeta | undefined;
+  saveStateOf: (id: Uuid) => SaveState;
   onActivate: (id: string) => void;
   onClose: (id: string) => void;
   onNew: () => void;
@@ -46,6 +49,8 @@ export function TabBar(props: TabBarProps) {
           const note = tab.noteId ? props.noteById(tab.noteId) : undefined;
           const title = note ? displayTitle(note.title) : "New tab";
           const active = tab.id === activeId;
+          // Like an editor's unsaved dot: the mark only shows while a note is not on disk.
+          const saveState = tab.noteId ? props.saveStateOf(tab.noteId) : "saved";
           return (
             <div
               key={tab.id}
@@ -61,16 +66,19 @@ export function TabBar(props: TabBarProps) {
                 aria-selected={active}
                 aria-controls="editor-panel"
                 tabIndex={active ? 0 : -1}
-                title={title}
+                title={saveState === "saved" ? title : `${title} — ${SAVE_LABEL[saveState]}`}
                 onClick={() => props.onActivate(tab.id)}
                 onAuxClick={(e) => {
                   if (e.button === 1) props.onClose(tab.id);
                 }}
               >
-                <FileText size={14} aria-hidden="true" />
+                {saveState !== "saved" && <RegMark state={saveState} size={14} announce={false} />}
                 <span className={note?.title.trim() ? "tab-title" : "tab-title untitled"}>
                   {title}
                 </span>
+                {saveState !== "saved" && (
+                  <span className="visually-hidden">, {SAVE_LABEL[saveState]}</span>
+                )}
               </button>
               <button
                 type="button"

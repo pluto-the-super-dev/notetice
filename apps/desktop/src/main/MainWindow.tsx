@@ -41,6 +41,7 @@ import {
   splitPath,
   workspaceExportFiles,
 } from "../lib/markdown";
+import type { SaveState } from "../lib/noteSync";
 import { flushAll } from "../lib/pendingWrites";
 import {
   activeTab,
@@ -110,6 +111,8 @@ export function MainWindow() {
   const [clipboard, setClipboard] = useState<Clipboard | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
   const [inboxSignal, setInboxSignal] = useState(0);
+  // Save state per note, shown on its tab. Notes without an entry are saved.
+  const [saveStates, setSaveStates] = useState<ReadonlyMap<Uuid, SaveState>>(new Map());
   const searchRef = useRef<HTMLInputElement>(null);
 
   const report = useCallback((message: string) => setToast(message), []);
@@ -203,6 +206,16 @@ export function MainWindow() {
     return map;
   }, [notes, trash]);
   const noteById = useCallback((id: Uuid) => noteMap.get(id), [noteMap]);
+  const onSaveState = useCallback((noteId: Uuid, state: SaveState) => {
+    setSaveStates((prev) => {
+      if ((prev.get(noteId) ?? "saved") === state) return prev;
+      const next = new Map(prev);
+      if (state === "saved") next.delete(noteId);
+      else next.set(noteId, state);
+      return next;
+    });
+  }, []);
+  const saveStateOf = useCallback((id: Uuid) => saveStates.get(id) ?? "saved", [saveStates]);
 
   // Tabs whose notes vanished (e.g. restored from an old setting) become empty.
   useEffect(() => {
@@ -576,6 +589,7 @@ export function MainWindow() {
           tabs={tabs.tabs}
           activeId={tabs.activeId}
           noteById={noteById}
+          saveStateOf={saveStateOf}
           onActivate={(id) => setTabs((t) => ({ ...t, activeId: id }))}
           onClose={(id) => setTabs((t) => closeTab(t, id))}
           onNew={() => setTabs((t) => openInNew(t))}
@@ -589,6 +603,7 @@ export function MainWindow() {
             onDelete={() => trashNote(activeNote.id)}
             onRestore={() => restore(activeNote.id)}
             onError={report}
+            onSaveState={onSaveState}
             toolbarStart={breadcrumb}
             toolbarExtra={
               <button

@@ -29,6 +29,8 @@ interface NoteEditorProps {
   onError: (message: string) => void;
   toolbarExtra?: React.ReactNode;
   toolbarStart?: React.ReactNode;
+  /** Reports this note's save state, including after the editor closes. */
+  onSaveState?: (noteId: Uuid, state: SaveState) => void;
 }
 
 function errorMessage(err: unknown): string {
@@ -44,6 +46,11 @@ export function NoteEditor(props: NoteEditorProps) {
   const titleState = useTitle(note, onError);
   const editorRef = useRef<BlockNoteEditor | null>(null);
   const trashed = note.deletedAt !== null;
+  const titleRowRef = useRef<HTMLDivElement>(null);
+  const titleVisible = useInView(titleRowRef);
+  // Latest callback, without re-opening the document when it changes.
+  const reportRef = useRef(props.onSaveState);
+  reportRef.current = props.onSaveState;
 
   useEffect(() => {
     let alive = true;
@@ -68,7 +75,11 @@ export function NoteEditor(props: NoteEditorProps) {
       unregister();
       opened
         ?.close()
-        .catch((err: unknown) => onError(`Could not save the note: ${errorMessage(err)}`));
+        .then(() => reportRef.current?.(note.id, "saved"))
+        .catch((err: unknown) => {
+          reportRef.current?.(note.id, "error");
+          onError(`Could not save the note: ${errorMessage(err)}`);
+        });
     };
   }, [note.id, onError]);
 
@@ -79,6 +90,10 @@ export function NoteEditor(props: NoteEditorProps) {
         ? "pending"
         : "saved";
 
+  useEffect(() => {
+    reportRef.current?.(note.id, saveState);
+  }, [note.id, saveState]);
+
   return (
     <article
       className="editor-pane"
@@ -87,7 +102,11 @@ export function NoteEditor(props: NoteEditorProps) {
       aria-label={note.title || "Untitled note"}
     >
       <div className="editor-toolbar" data-tauri-drag-region>
-        <div className="toolbar-actions">{props.toolbarStart}</div>
+        <div className="toolbar-actions toolbar-start">
+          {props.toolbarStart}
+          {/* The title's mark scrolls away with it; keep the save state in view. */}
+          {!trashed && !titleVisible && <RegMark state={saveState} size={16} announce={false} />}
+        </div>
         <div className="toolbar-actions">
           {trashed ? (
             <button type="button" className="button" onClick={props.onRestore}>
@@ -145,7 +164,7 @@ export function NoteEditor(props: NoteEditorProps) {
         }}
       >
         <div className="editor-sheet">
-          <div className="title-row">
+          <div className="title-row" ref={titleRowRef}>
             {!trashed && <RegMark state={saveState} />}
             <textarea
               className="title-input"
@@ -214,6 +233,25 @@ function focusEndOnClickBelow(e: React.MouseEvent<HTMLElement>, editor: BlockNot
 }
 
 /** Title edits are saved after a short pause, on blur, and before the window closes. */
+/** Whether an element is at least partly visible in its scroll container. */
+function useInView(ref: React.RefObject<HTMLElement | null>): boolean {
+  const [visible, setVisible] = useState(true);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[entries.length - 1];
+        if (entry) setVisible(entry.isIntersecting);
+      },
+      { root: el.closest(".editor-scroll") },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [ref]);
+  return visible;
+}
+
 function useTitle(note: NoteMeta, onError: (message: string) => void) {
   const [title, setTitleValue] = useState(note.title);
   const [state, setState] = useState<SaveState>("saved");
