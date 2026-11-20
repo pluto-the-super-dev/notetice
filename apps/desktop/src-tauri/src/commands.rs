@@ -5,7 +5,8 @@ use std::path::PathBuf;
 
 use notetice_core::export::ExportFile;
 use notetice_core::{
-    Attachment, Folder, NoteFilter, NoteMeta, NotePatch, Position, SearchHit, Workspace,
+    Attachment, Folder, Member, NoteFilter, NoteMeta, NotePatch, Position, Profile, SearchHit,
+    Workspace,
 };
 use serde::{Deserialize, Serialize};
 use tauri::ipc::{InvokeBody, Request, Response};
@@ -17,7 +18,12 @@ use crate::state::AppState;
 /// Header carrying the document ID for binary `apply_local_update` requests.
 pub const DOC_ID_HEADER: &str = "notetice-doc-id";
 /// Settings that the frontend may not change.
-const READ_ONLY_SETTINGS: &[&str] = &[notetice_core::db::DEVICE_ID_KEY];
+/// The user ID never changes; the name goes through `set_profile` so membership stays in step.
+const READ_ONLY_SETTINGS: &[&str] = &[
+    notetice_core::db::DEVICE_ID_KEY,
+    notetice_core::db::USER_ID_KEY,
+    notetice_core::db::USER_NAME_KEY,
+];
 const DEFAULT_SEARCH_LIMIT: u32 = 50;
 /// Headers of a binary `save_attachment` request.
 pub const WORKSPACE_ID_HEADER: &str = "notetice-workspace-id";
@@ -265,6 +271,33 @@ pub async fn duplicate_note(
     let note = state.store().duplicate_note(note_id, folder_id)?;
     notes_changed(&app, note.workspace_id);
     Ok(note)
+}
+
+#[tauri::command]
+pub async fn get_profile(state: State<'_, AppState>) -> CmdResult<Profile> {
+    Ok(state.store().profile()?)
+}
+
+#[tauri::command]
+pub async fn set_profile(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    name: String,
+) -> CmdResult<Profile> {
+    let mut store = state.store();
+    let profile = store.set_user_name(&name)?;
+    for ws in store.list_workspaces()? {
+        notes_changed(&app, ws.id);
+    }
+    Ok(profile)
+}
+
+#[tauri::command]
+pub async fn list_members(
+    state: State<'_, AppState>,
+    workspace_id: Uuid,
+) -> CmdResult<Vec<Member>> {
+    Ok(state.store().list_members(workspace_id)?)
 }
 
 #[tauri::command]

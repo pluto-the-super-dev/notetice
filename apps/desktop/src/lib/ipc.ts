@@ -28,9 +28,22 @@ export interface NoteMeta {
   inInbox: boolean;
   /** Fractional index key among the notes of the same folder; `null` if never assigned. */
   order: string | null;
+  /** Author's user ID; `null` for notes from before identities existed (the local user's). */
+  createdBy: Uuid | null;
   createdAt: number;
   updatedAt: number;
   deletedAt: number | null;
+}
+
+export interface Profile {
+  userId: Uuid;
+  /** `null` until the user has chosen a name. */
+  name: string | null;
+}
+
+export interface Member {
+  id: Uuid;
+  name: string;
 }
 
 export interface Folder {
@@ -194,6 +207,18 @@ export function deleteFolder(workspaceId: Uuid, folderId: Uuid): Promise<void> {
 
 export function search(workspaceId: Uuid, query: string, limit?: number): Promise<SearchHit[]> {
   return invoke<SearchHit[]>("search", { workspaceId, query, limit: limit ?? null });
+}
+
+export function getProfile(): Promise<Profile> {
+  return invoke<Profile>("get_profile");
+}
+
+export function setProfile(name: string): Promise<Profile> {
+  return invoke<Profile>("set_profile", { name });
+}
+
+export function listMembers(workspaceId: Uuid): Promise<Member[]> {
+  return invoke<Member[]>("list_members", { workspaceId });
 }
 
 export function getSettings(): Promise<Record<string, string>> {

@@ -24,6 +24,7 @@ function note(id: string, folderId: string | null, order: string | null, created
     pinned: false,
     inInbox: false,
     order,
+    createdBy: null,
     createdAt,
     updatedAt: 0,
     deletedAt: null,

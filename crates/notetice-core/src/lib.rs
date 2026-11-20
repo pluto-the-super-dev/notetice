@@ -13,14 +13,16 @@ mod index;
 pub mod meta;
 pub mod notes;
 pub mod order;
+pub mod profile;
 pub mod search;
 
 pub use attachments::Attachment;
 pub use db::Store;
 pub use docs::DocKind;
 pub use error::{Error, Result};
-pub use meta::{Folder, NoteMeta, NotePatch, Position, Workspace};
+pub use meta::{Folder, Member, NoteMeta, NotePatch, Position, Workspace};
 pub use notes::NoteFilter;
+pub use profile::Profile;
 pub use search::SearchHit;
 
 /// Version of this crate, as declared in `Cargo.toml`.

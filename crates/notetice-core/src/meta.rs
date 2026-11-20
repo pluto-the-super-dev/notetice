@@ -9,8 +9,12 @@
 //! ├── Y.Map "workspace" → { name }
 //! ├── Y.Map "notes"     → note_id → Y.Map { title, folder_id, pinned, in_inbox, order,
 //! │                                         created_at, updated_at, deleted_at }
-//! └── Y.Map "folders"   → folder_id → Y.Map { name, parent_id, order, created_at, deleted_at }
+//! ├── Y.Map "folders"   → folder_id → Y.Map { name, parent_id, order, created_at, deleted_at }
+//! └── Y.Map "members"   → user_id → Y.Map { name, updated_at }
 //! ```
+//!
+//! Notes also carry `created_by` (a user ID). Notes written before identities existed have none;
+//! they were all made on a single-user install and count as the local user's.
 //!
 //! `order` is a fractional index key ([`crate::order`]) for manual ordering among siblings. It is
 //! optional: entries without one sort after keyed siblings (notes by `created_at`, folders by
@@ -37,6 +41,7 @@ use crate::order;
 const WORKSPACE: &str = "workspace";
 const NOTES: &str = "notes";
 const FOLDERS: &str = "folders";
+const MEMBERS: &str = "members";
 
 /// A note's metadata as stored in the meta document (and mirrored in `notes_index`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -56,6 +61,8 @@ pub struct NoteMeta {
     pub in_inbox: bool,
     /// Fractional index key among the notes of the same folder, if one was ever assigned.
     pub order: Option<String>,
+    /// User who created the note; `None` for notes from before identities existed.
+    pub created_by: Option<Uuid>,
     /// Unix ms.
     pub created_at: i64,
     /// Unix ms; for display only.
@@ -81,6 +88,16 @@ pub struct Folder {
     pub created_at: i64,
     /// Tombstone (unix ms).
     pub deleted_at: Option<i64>,
+}
+
+/// A person who has written in a workspace (their name as they chose it).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Member {
+    /// User ID.
+    pub id: Uuid,
+    /// Display name.
+    pub name: String,
 }
 
 /// A workspace row.
@@ -128,6 +145,7 @@ pub(crate) struct MetaDoc {
     pub workspace: MapRef,
     pub notes: MapRef,
     pub folders: MapRef,
+    pub members: MapRef,
 }
 
 impl MetaDoc {
@@ -136,11 +154,13 @@ impl MetaDoc {
         let workspace = doc.get_or_insert_map(WORKSPACE);
         let notes = doc.get_or_insert_map(NOTES);
         let folders = doc.get_or_insert_map(FOLDERS);
+        let members = doc.get_or_insert_map(MEMBERS);
         Ok(Self {
             doc,
             workspace,
             notes,
             folders,
+            members,
         })
     }
 }
@@ -215,6 +235,7 @@ fn read_note<T: ReadTxn>(
         pinned: get_bool(&m, txn, "pinned"),
         in_inbox: get_bool(&m, txn, "in_inbox"),
         order: get_order(&m, txn),
+        created_by: get_id(&m, txn, "created_by"),
         created_at: get_int(&m, txn, "created_at").unwrap_or(0),
         updated_at: get_int(&m, txn, "updated_at").unwrap_or(0),
         deleted_at: get_int(&m, txn, "deleted_at"),
@@ -365,6 +386,7 @@ pub(crate) struct NewNote<'a> {
     pub title: &'a str,
     pub folder_id: Option<Uuid>,
     pub in_inbox: bool,
+    pub created_by: Uuid,
 }
 
 /// Creates a note entry at `pos` in its folder. Returns every note whose metadata changed,
@@ -386,6 +408,7 @@ pub(crate) fn create_note(
         ("pinned", Any::Bool(false)),
         ("in_inbox", Any::Bool(note.in_inbox)),
         ("order", Any::from(key.as_str())),
+        ("created_by", opt_id(Some(note.created_by))),
         ("created_at", int(now)),
         ("updated_at", int(now)),
         ("deleted_at", Any::Null),
@@ -754,6 +777,50 @@ pub(crate) fn move_folder(
     m.insert(txn, "parent_id", opt_id(parent));
     m.insert(txn, "order", key);
     Ok(())
+}
+
+/// Records (or renames) a member of the workspace. Writes nothing if the name is unchanged.
+pub(crate) fn set_member(
+    txn: &mut TransactionMut,
+    meta: &MetaDoc,
+    user_id: Uuid,
+    name: &str,
+    now: i64,
+) {
+    let key = user_id.to_string();
+    if let Some(m) = child_map(&meta.members, txn, &key) {
+        if get_str(&m, txn, "name").as_deref() != Some(name) {
+            m.insert(txn, "name", name);
+            m.insert(txn, "updated_at", int(now));
+        }
+        return;
+    }
+    let entry = MapPrelim::from([("name", Any::from(name)), ("updated_at", int(now))]);
+    meta.members.insert(txn, key, entry);
+}
+
+/// Members of a workspace, sorted by name.
+pub(crate) fn members(meta: &MetaDoc) -> Vec<Member> {
+    let txn = meta.doc.transact();
+    let keys: Vec<String> = meta.members.keys(&txn).map(str::to_owned).collect();
+    let mut members: Vec<Member> = keys
+        .iter()
+        .filter_map(|k| {
+            let id = Uuid::parse_str(k).ok()?;
+            let m = child_map(&meta.members, &txn, k)?;
+            Some(Member {
+                id,
+                name: get_str(&m, &txn, "name").unwrap_or_default(),
+            })
+        })
+        .collect();
+    members.sort_by(|a, b| {
+        a.name
+            .to_lowercase()
+            .cmp(&b.name.to_lowercase())
+            .then(a.id.cmp(&b.id))
+    });
+    members
 }
 
 #[cfg(test)]

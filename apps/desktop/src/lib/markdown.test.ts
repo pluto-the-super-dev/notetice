@@ -31,6 +31,7 @@ const note = (over: Partial<NoteMeta>): NoteMeta => ({
   pinned: false,
   inInbox: false,
   order: null,
+  createdBy: null,
   createdAt: 0,
   updatedAt: 0,
   deletedAt: null,

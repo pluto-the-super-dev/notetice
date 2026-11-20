@@ -12,7 +12,7 @@ use crate::index;
 use crate::meta::{self, Folder, NewNote, NoteMeta, NotePatch, Position, Workspace};
 
 const NOTE_COLUMNS: &str = "SELECT id, workspace_id, title, folder_id, pinned, in_inbox, \
-     created_at, updated_at, deleted_at, sort_order FROM notes_index";
+     created_at, updated_at, deleted_at, sort_order, created_by FROM notes_index";
 
 /// Minimum time between `updated_at` bumps caused by content edits.
 const TOUCH_INTERVAL_MS: i64 = 60_000;
@@ -70,8 +70,16 @@ impl Store {
     /// Fails on a database error.
     pub fn create_workspace(&mut self, name: &str) -> Result<Workspace> {
         let client_id = self.client_id();
+        let member = self.profile()?.name;
+        let user_id = self.user_id();
         let tx = self.conn.transaction()?;
         let ws = meta::create_workspace(&tx, client_id, name)?;
+        if let Some(member) = member {
+            meta::mutate(&tx, client_id, ws.id, |txn, m| {
+                meta::set_member(txn, m, user_id, &member, now_ms());
+                Ok(((), vec![]))
+            })?;
+        }
         tx.commit()?;
         Ok(ws)
     }
@@ -98,6 +106,7 @@ impl Store {
         in_inbox: bool,
     ) -> Result<NoteMeta> {
         let client_id = self.client_id();
+        let user_id = self.user_id();
         let note_id = new_id();
         let now = now_ms();
         let tx = self.conn.transaction()?;
@@ -105,6 +114,7 @@ impl Store {
             title: "",
             folder_id,
             in_inbox,
+            created_by: user_id,
         };
         meta::mutate(&tx, client_id, workspace_id, |txn, m| {
             let touched =
@@ -141,6 +151,7 @@ impl Store {
             updated_at: i64,
             deleted_at: Option<i64>,
             order: Option<String>,
+            created_by: Option<String>,
         }
         let mut stmt = self.conn.prepare(sql)?;
         let rows = stmt
@@ -156,6 +167,7 @@ impl Store {
                     updated_at: r.get(7)?,
                     deleted_at: r.get(8)?,
                     order: r.get(9)?,
+                    created_by: r.get(10)?,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -169,6 +181,11 @@ impl Store {
                     pinned: row.pinned,
                     in_inbox: row.in_inbox,
                     order: row.order,
+                    created_by: row
+                        .created_by
+                        .as_deref()
+                        .map(docs::parse_uuid)
+                        .transpose()?,
                     created_at: row.created_at,
                     updated_at: row.updated_at,
                     deleted_at: row.deleted_at,
@@ -384,6 +401,7 @@ impl Store {
         let source = self.get_note(note_id)?;
         let workspace_id = source.workspace_id;
         let client_id = self.client_id();
+        let user_id = self.user_id();
         let copy_id = new_id();
         let now = now_ms();
         let title = if source.title.trim().is_empty() {
@@ -402,6 +420,7 @@ impl Store {
             title: &title,
             folder_id,
             in_inbox: false,
+            created_by: user_id,
         };
         meta::mutate(&tx, client_id, workspace_id, |txn, m| {
             let touched = meta::create_note(txn, m, workspace_id, copy_id, &note, pos, now)?;
