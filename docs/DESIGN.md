@@ -161,10 +161,14 @@ Struktur dokumen meta (Yjs):
 Y.Doc (id = workspace_id)
 ├── Y.Map "workspace" → { name }
 ├── Y.Map "notes"     → note_id → Y.Map {
-│                          title, folder_id, pinned, in_inbox,
+│                          title, folder_id, pinned, in_inbox, order,
 │                          created_at, updated_at, deleted_at }
-└── Y.Map "folders"   → folder_id → Y.Map { name, parent_id, created_at, deleted_at }
+└── Y.Map "folders"   → folder_id → Y.Map { name, parent_id, order, created_at, deleted_at }
 ```
+
+`order` adalah kunci *fractional index* (string digit base-62, dibandingkan sebagai string) untuk urutan manual di antara saudara (catatan dalam satu folder, atau folder dalam satu induk). Memindahkan item hanya menulis `order` item itu sendiri, sehingga pemindahan serentak dari dua perangkat tetap bergabung bersih; kunci yang kebetulan sama diurutkan berdasarkan ID. Kunci ini opsional: entri tanpa `order` (data lama) diurutkan setelah yang punya kunci — catatan menurut `created_at`, folder menurut nama — dan baru diberi kunci saat saudaranya dipindah. Penambahan kunci ini tidak mengubah format file `.ntc` (isinya tetap update Yjs), jadi versi format tidak naik.
+
+Folder boleh bertingkat lewat `parent_id`. Pembaca menghitung induk *efektif*: induk yang hilang atau terhapus dianggap akar, dan siklus (mungkin terjadi bila dua perangkat memindahkan folder ke dalam satu sama lain secara serentak) diputus secara deterministik pada folder dengan ID terkecil di siklus itu, sehingga semua perangkat melihat pohon yang sama. Memindahkan folder ke dirinya sendiri atau ke subfoldernya ditolak saat menulis.
 
 Isi catatan disimpan di `Y.XmlFragment` bernama `"document-store"` (BlockNote diikat ke fragment ini). Timestamp ditulis sebagai integer (aman untuk JS); pembaca juga menerima float.
 
@@ -552,8 +556,11 @@ Ikon kecil di sidebar dan jendela cepat: *Tersinkron*, *Menyinkron…*, *Menungg
 | `load_doc(doc_id)` | State biner dokumen |
 | `apply_local_update(doc_id, update)` | Menerapkan update dari editor |
 | `update_note_meta(note_id, patch)` | Judul, pin, folder, inbox |
+| `move_note(note_id, folder_id?, position)` | Pindah ke folder dan/atau ubah urutan; `position`: `{kind: first\|last}` atau `{kind: after, id}` |
+| `duplicate_note(note_id, folder_id?)` | Salin judul + isi ke catatan baru (ID baru, judul "… (copy)") |
 | `delete_note(note_id)` / `restore_note(note_id)` | Soft delete |
-| `list_folders(workspace_id)` / `create_folder(workspace_id, name)` / `rename_folder(...)` / `delete_folder(...)` | Folder (hapus = tombstone; catatannya dipindah keluar folder, tidak ikut terhapus) |
+| `list_folders(workspace_id)` / `create_folder(workspace_id, name, parent_id?)` / `rename_folder(...)` / `delete_folder(...)` | Folder bertingkat (hapus = tombstone; catatan dan subfoldernya naik ke induk folder itu, tidak ikut terhapus) |
+| `move_folder(workspace_id, folder_id, parent_id?, position)` | Pindah ke induk lain dan/atau ubah urutan; ditolak bila tujuannya folder itu sendiri atau subfoldernya |
 | `search(workspace_id, query, limit?)` | FTS5; input bebas diubah jadi query prefix aman, judul berbobot lebih tinggi, snippet dari isi |
 | `write_export_files(dir, files)` | Menulis hasil ekspor Markdown (path disanitasi, tulis atomik); konversi Markdown dilakukan di frontend dengan BlockNote |
 | `app_info()` | Versi, data dir, device_id |
@@ -568,6 +575,7 @@ Ikon kecil di sidebar dan jendela cepat: *Tersinkron*, *Menyinkron…*, *Menungg
 | `doc-remote-update` | `{ doc_id, update }` |
 | `notes-changed` | `{ workspace_id }` |
 | `sync-status` | `{ workspace_id, state, detail? }` |
+| `menu` | ID item menu aplikasi: `new-note`, `new-tab`, `close-tab` (⌘N / ⌘T / ⌘W; ⌘W menutup tab, bukan jendela) |
 
 ---
 
@@ -586,9 +594,16 @@ Ikon kecil di sidebar dan jendela cepat: *Tersinkron*, *Menyinkron…*, *Menungg
 - [x] Pencarian FTS5
 - [x] Ekspor ke Markdown (per catatan & seluruh workspace)
 
-Catatan Fase 1: UI menampilkan satu workspace ("Personal", dibuat otomatis) dan folder satu tingkat (model tetap punya `parent_id`). Sampah hanya bisa dipulihkan, tidak ada hapus permanen (tombstone tersinkron). Arah visual jendela utama ("Letterpress proof") dicatat di `apps/desktop/.impeccable/surfaces/` dan `apps/desktop/PRODUCT.md`.
+Catatan Fase 1: UI menampilkan satu workspace ("Personal", dibuat otomatis); folder bertingkat ditambahkan di Fase 1.5. Sampah hanya bisa dipulihkan, tidak ada hapus permanen (tombstone tersinkron). Arah visual jendela utama ("Letterpress proof") dicatat di `apps/desktop/.impeccable/surfaces/` dan `apps/desktop/PRODUCT.md`.
 
 **Selesai bila:** bisa dipakai sehari-hari di satu perangkat tanpa kehilangan data setelah restart/crash.
+
+### Fase 1.5 — Navigasi ala Notion
+- [x] Urutan manual (`order`, fractional index) untuk folder dan catatan; folder bertingkat dengan pemutus siklus
+- [x] `move_folder`, `move_note`, `duplicate_note`; hapus folder menaikkan isinya ke induk
+- [x] Sidebar berbentuk pohon (expand/collapse, drag untuk mengurutkan/memindah, potong/salin/tempel), bagian Pinned & Inbox, panel Sampah, hasil pencarian di sidebar
+- [x] Kolom daftar catatan dihapus; tab di atas editor (beberapa catatan dari folder mana pun, dipulihkan setelah restart)
+- [x] Tombol titlebar (sidebar, Inbox, catatan baru) yang menempel di pojok kiri atas saat layar penuh; menu aplikasi dengan ⌘W = tutup tab
 
 ### Fase 2 — Jendela cepat
 - [ ] Jendela `quick` + pintasan global yang bisa diubah
