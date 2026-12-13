@@ -8,7 +8,7 @@ import {
   SuggestionMenuController,
   useCreateBlockNote,
 } from "@blocknote/react";
-import { MessageSquare, PanelRight, Pin, RotateCcw, Trash2 } from "lucide-react";
+import { MessageSquare, Pin, RotateCcw, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { attachmentUrl, resolveFileUrl } from "../lib/attachments";
 import {
@@ -156,31 +156,34 @@ export function NoteEditor(props: NoteEditorProps) {
               <button
                 type="button"
                 className="icon-button comment-count"
+                aria-pressed={counts.inline > 0 ? marginOpen : undefined}
                 aria-label={
                   commentCount === 0
                     ? "Add a comment to this note"
-                    : `Comments: ${commentCount} open`
+                    : counts.inline > 0
+                      ? `${marginOpen ? "Hide" : "Show"} comments in the margin (${commentCount} open)`
+                      : `Comments: ${commentCount} open`
                 }
-                title={commentCount === 0 ? "Add a comment" : "Comments"}
-                onClick={() => showPageComments(commentCount === 0)}
+                title={
+                  commentCount === 0
+                    ? "Add a comment"
+                    : counts.inline > 0
+                      ? marginOpen
+                        ? "Hide comments"
+                        : "Show comments"
+                      : "Comments"
+                }
+                // Inline comments live in the margin, so this button shows or hides them; a note
+                // with only page comments still jumps to them.
+                onClick={() =>
+                  counts.inline > 0
+                    ? setMarginOpen(!marginOpen)
+                    : showPageComments(commentCount === 0)
+                }
               >
                 <MessageSquare size={16} aria-hidden="true" />
                 {commentCount > 0 && <span className="comment-count-number">{commentCount}</span>}
               </button>
-              {counts.inline > 0 && (
-                <button
-                  type="button"
-                  className="icon-button"
-                  aria-pressed={marginOpen}
-                  aria-label={
-                    marginOpen ? "Hide comments in the margin" : "Show comments in the margin"
-                  }
-                  title={marginOpen ? "Hide margin comments" : "Show margin comments"}
-                  onClick={() => setMarginOpen(!marginOpen)}
-                >
-                  <PanelRight size={16} aria-hidden="true" />
-                </button>
-              )}
               <button
                 type="button"
                 className="icon-button"
