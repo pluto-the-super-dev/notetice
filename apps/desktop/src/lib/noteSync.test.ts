@@ -3,7 +3,6 @@ import * as Y from "yjs";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
-vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: vi.fn() }));
 
 import type { NoteMeta } from "./ipc";
 import { FLUSH_DELAY_MS, NOTE_FRAGMENT, NoteSync, type SaveState } from "./noteSync";
@@ -29,12 +28,12 @@ function type(sync: NoteSync, text: string): void {
 describe("NoteSync", () => {
   const base = storedDoc("Hello");
   let sent: Uint8Array[];
-  let apply: ReturnType<typeof vi.fn<(id: string, u: Uint8Array) => Promise<NoteMeta>>>;
+  let apply: ReturnType<typeof vi.fn<(id: string, u: Uint8Array, o: string) => Promise<NoteMeta>>>;
 
   beforeEach(() => {
     vi.useFakeTimers();
     sent = [];
-    apply = vi.fn<(id: string, u: Uint8Array) => Promise<NoteMeta>>(async (_id, u) => {
+    apply = vi.fn<(id: string, u: Uint8Array, o: string) => Promise<NoteMeta>>(async (_id, u) => {
       sent.push(u);
       return {} as NoteMeta;
     });
@@ -43,7 +42,7 @@ describe("NoteSync", () => {
     vi.useRealTimers();
   });
 
-  let push: (update: Uint8Array) => void;
+  let push: (update: Uint8Array, origin: string) => void;
   let unwatch: ReturnType<typeof vi.fn<() => void>>;
   const open = () => {
     unwatch = vi.fn<() => void>();
@@ -95,12 +94,23 @@ describe("NoteSync", () => {
     Y.applyUpdate(other, base);
     const before = Y.encodeStateVector(other);
     other.getXmlFragment(NOTE_FRAGMENT).insert(1, [new Y.XmlText("!")]);
-    push(Y.encodeStateAsUpdate(other, before));
+    push(Y.encodeStateAsUpdate(other, before), "someone-else");
     expect(sync.fragment.toString()).toBe("Hello!");
     await vi.advanceTimersByTimeAsync(FLUSH_DELAY_MS * 2);
     expect(apply).not.toHaveBeenCalled();
     await sync.close();
     expect(unwatch).toHaveBeenCalledOnce();
+  });
+
+  it("ignores its own updates coming back", async () => {
+    const sync = await open();
+    type(sync, "!");
+    await vi.advanceTimersByTimeAsync(FLUSH_DELAY_MS);
+    const own = apply.mock.calls[0];
+    push(own?.[1] as Uint8Array, own?.[2] as string);
+    expect(sync.fragment.toString()).toBe("Hello!");
+    await vi.advanceTimersByTimeAsync(FLUSH_DELAY_MS * 2);
+    expect(apply).toHaveBeenCalledTimes(1);
   });
 
   it("close flushes pending edits immediately", async () => {

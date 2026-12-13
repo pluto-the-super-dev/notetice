@@ -10,7 +10,7 @@ use notetice_core::{
 };
 use serde::{Deserialize, Serialize};
 use tauri::ipc::{InvokeBody, Request, Response};
-use tauri::{AppHandle, Emitter, State, Window};
+use tauri::{AppHandle, Emitter, State};
 use uuid::Uuid;
 
 use crate::quick;
@@ -18,6 +18,8 @@ use crate::state::AppState;
 
 /// Header carrying the document ID for binary `apply_local_update` requests.
 pub const DOC_ID_HEADER: &str = "notetice-doc-id";
+/// Header identifying the editor instance that sent an `apply_local_update` request.
+pub const ORIGIN_HEADER: &str = "notetice-origin";
 /// Settings that the frontend may not change.
 /// The user ID never changes; the name goes through `set_profile` so membership stays in step.
 const READ_ONLY_SETTINGS: &[&str] = &[
@@ -62,8 +64,8 @@ fn notes_changed(app: &AppHandle, workspace_id: Uuid) {
     }
 }
 
-/// Payload of the `doc-remote-update` event. `origin` is the label of the window that made the
-/// edit; that window already has the update and ignores it.
+/// Payload of the `doc-remote-update` event. `origin` identifies the editor instance that made
+/// the edit (the `notetice-origin` header); that instance already has the update and ignores it.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct DocUpdate {
@@ -72,11 +74,11 @@ struct DocUpdate {
     origin: String,
 }
 
-fn doc_updated(app: &AppHandle, window: &Window, doc_id: Uuid, update: &[u8]) {
+fn doc_updated(app: &AppHandle, origin: &str, doc_id: Uuid, update: &[u8]) {
     let payload = DocUpdate {
         doc_id,
         update: update.to_vec(),
-        origin: window.label().to_owned(),
+        origin: origin.to_owned(),
     };
     if let Err(err) = app.emit("doc-remote-update", payload) {
         tracing::warn!(error = %err, "failed to emit doc-remote-update");
@@ -150,7 +152,6 @@ pub async fn load_doc(state: State<'_, AppState>, doc_id: Uuid) -> CmdResult<Res
 #[tauri::command]
 pub async fn apply_local_update(
     app: AppHandle,
-    window: Window,
     state: State<'_, AppState>,
     request: Request<'_>,
 ) -> CmdResult<NoteMeta> {
@@ -163,9 +164,10 @@ pub async fn apply_local_update(
         .and_then(|v| v.to_str().ok())
         .ok_or_else(|| CommandError::from(format!("missing {DOC_ID_HEADER} header")))?;
     let doc_id = Uuid::parse_str(doc_id)?;
+    let origin = header(&request, ORIGIN_HEADER)?;
     let before = state.store().get_note(doc_id)?;
     let note = state.store().apply_local_update(doc_id, update)?;
-    doc_updated(&app, &window, doc_id, update);
+    doc_updated(&app, origin, doc_id, update);
     if note.updated_at != before.updated_at {
         notes_changed(&app, note.workspace_id);
     }

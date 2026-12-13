@@ -13,6 +13,7 @@ import {
   loadDoc,
   moveFolder,
   moveNote,
+  ORIGIN_HEADER,
   splitSnippet,
   updateNoteMeta,
 } from "./ipc";
@@ -69,12 +70,12 @@ describe("ipc", () => {
     expect(invoke).toHaveBeenCalledWith("load_doc", { docId: "d" });
   });
 
-  it("applyLocalUpdate sends a raw body with the doc id header", async () => {
+  it("applyLocalUpdate sends a raw body with the doc id and origin headers", async () => {
     invoke.mockResolvedValue({});
     const update = new Uint8Array([9, 9]);
-    await applyLocalUpdate("doc", update);
+    await applyLocalUpdate("doc", update, "editor-1");
     expect(invoke).toHaveBeenCalledWith("apply_local_update", update, {
-      headers: { [DOC_ID_HEADER]: "doc" },
+      headers: { [DOC_ID_HEADER]: "doc", [ORIGIN_HEADER]: "editor-1" },
     });
   });
 
