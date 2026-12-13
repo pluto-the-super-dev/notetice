@@ -1697,3 +1697,13 @@ kbd {
   min-width: 0;
   max-width: 100%;
 }
+
+/* Tooltips on the margin comment cards (resolve, more) are portaled to <body>, outside
+   BlockNote's themed container, so they came out as white text on Mantine's light default. */
+[data-portal]:not(.bn-mantine) .mantine-Tooltip-tooltip {
+  background: var(--text);
+  color: var(--stock);
+  border-radius: var(--radius);
+  padding: 4px 10px;
+  font-size: 12px;
+}
