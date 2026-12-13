@@ -1639,3 +1639,36 @@ kbd {
   font-size: 12px;
   overflow-wrap: anywhere;
 }
+
+/* Inline comments sit in the right margin beside the text they are about. */
+.block-editor.bn-container {
+  position: relative;
+}
+
+.margin-threads {
+  position: absolute;
+  top: 0;
+  left: calc(100% + var(--space-4));
+  width: 264px;
+}
+
+.margin-thread {
+  position: absolute;
+  left: 0;
+  right: 0;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--stock-raised);
+  cursor: pointer;
+}
+
+.margin-thread[data-selected] {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.margin-thread .bn-thread {
+  border: 0;
+  box-shadow: none;
+  background: none;
+}

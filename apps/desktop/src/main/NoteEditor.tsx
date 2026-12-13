@@ -3,7 +3,11 @@ import type { BlockNoteEditor, User } from "@blocknote/core";
 import { CommentsExtension } from "@blocknote/core/comments";
 import { withCollaboration } from "@blocknote/core/yjs";
 import { BlockNoteView, type Theme } from "@blocknote/mantine";
-import { SuggestionMenuController, useCreateBlockNote } from "@blocknote/react";
+import {
+  FloatingComposerController,
+  SuggestionMenuController,
+  useCreateBlockNote,
+} from "@blocknote/react";
 import { MessageSquare, Pin, RotateCcw, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { attachmentUrl, resolveFileUrl } from "../lib/attachments";
@@ -22,6 +26,7 @@ import {
   NoteThreadStore,
   THREADS_MAP,
 } from "../lib/threadStore";
+import { MarginThreads } from "./MarginThreads";
 import { PageComments } from "./PageComments";
 import { RegMark } from "./RegMark";
 import { SlashMenu } from "./SlashMenu";
@@ -433,7 +438,11 @@ function BlockEditor(props: {
       theme={{ light: LIGHT_THEME, dark: LIGHT_THEME }}
       className="block-editor"
       slashMenu={false}
+      comments={false}
     >
+      {/* Our own margin cards replace the floating thread; the composer stays BlockNote's. */}
+      <FloatingComposerController />
+      <MarginThreads />
       <PageComments
         store={threadStore}
         editable={props.editable}
