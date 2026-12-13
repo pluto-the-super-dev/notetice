@@ -1,8 +1,9 @@
 // Keeps one note's Y.Doc in step with Rust: loads the stored state, batches local edits,
-// and persists them through `apply_local_update`. Remote updates (Phase 3) are applied with
+// and persists them through `apply_local_update`. Updates from other windows (and, in Phase 3, devices) are applied with
 // origin "remote" so they are never echoed back.
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import * as Y from "yjs";
-import { applyLocalUpdate, loadDoc, type NoteMeta, type Uuid } from "./ipc";
+import { applyLocalUpdate, loadDoc, type NoteMeta, onDocUpdate, type Uuid } from "./ipc";
 
 /** Name of the XmlFragment BlockNote binds to; must match NOTE_FRAGMENT in notetice-core. */
 export const NOTE_FRAGMENT = "document-store";
@@ -18,9 +19,20 @@ export type SaveState = "saved" | "pending" | "error";
 export interface NoteSyncDeps {
   apply: (docId: Uuid, update: Uint8Array) => Promise<NoteMeta>;
   load: (docId: Uuid) => Promise<Uint8Array>;
+  /** Calls `handler` with updates to `docId` made elsewhere; resolves to an unsubscribe function. */
+  watch: (docId: Uuid, handler: (update: Uint8Array) => void) => Promise<() => void>;
 }
 
-const defaultDeps: NoteSyncDeps = { apply: applyLocalUpdate, load: loadDoc };
+const defaultDeps: NoteSyncDeps = {
+  apply: applyLocalUpdate,
+  load: loadDoc,
+  watch: (docId, handler) => {
+    const self = getCurrentWindow().label;
+    return onDocUpdate((e) => {
+      if (e.docId === docId && e.origin !== self) handler(new Uint8Array(e.update));
+    });
+  },
+};
 
 export class NoteSync {
   readonly doc = new Y.Doc();
@@ -30,6 +42,7 @@ export class NoteSync {
   private state: SaveState = "saved";
   private listeners = new Set<(state: SaveState) => void>();
   private destroyed = false;
+  private unwatch: (() => void) | null = null;
 
   private constructor(
     readonly docId: Uuid,
@@ -41,8 +54,16 @@ export class NoteSync {
   /** Loads the stored document. */
   static async open(docId: Uuid, deps: NoteSyncDeps = defaultDeps): Promise<NoteSync> {
     const sync = new NoteSync(docId, deps);
-    const state = await deps.load(docId);
-    if (state.length > 0) Y.applyUpdate(sync.doc, state, LOAD_ORIGIN);
+    // Subscribe before loading so an edit made in between is not missed (updates are idempotent).
+    const unwatch = await deps.watch(docId, (update) => sync.applyRemote(update));
+    try {
+      const state = await deps.load(docId);
+      if (state.length > 0) Y.applyUpdate(sync.doc, state, LOAD_ORIGIN);
+    } catch (err) {
+      unwatch();
+      throw err;
+    }
+    sync.unwatch = unwatch;
     return sync;
   }
 
@@ -129,6 +150,7 @@ export class NoteSync {
     } finally {
       this.destroyed = true;
       if (this.timer !== null) clearTimeout(this.timer);
+      this.unwatch?.();
       this.doc.off("update", this.onUpdate);
       this.doc.destroy();
       this.listeners.clear();

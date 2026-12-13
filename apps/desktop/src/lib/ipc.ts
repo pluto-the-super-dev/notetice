@@ -303,6 +303,18 @@ export function onNotesChanged(
   return listen<{ workspaceId: Uuid }>("notes-changed", (event) => handler(event.payload));
 }
 
+export interface DocUpdateEvent {
+  docId: Uuid;
+  update: number[];
+  /** Label of the window that made the edit. */
+  origin: string;
+}
+
+/** Edits to any note made in another window (and, from Phase 3, on other devices). */
+export function onDocUpdate(handler: (event: DocUpdateEvent) => void): Promise<UnlistenFn> {
+  return listen<DocUpdateEvent>("doc-remote-update", (event) => handler(event.payload));
+}
+
 /** Commands from the native application menu (see src-tauri/src/menu.rs). */
 export type MenuCommand = "new-note" | "new-tab" | "close-tab";
 

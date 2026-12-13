@@ -10,7 +10,7 @@ use notetice_core::{
 };
 use serde::{Deserialize, Serialize};
 use tauri::ipc::{InvokeBody, Request, Response};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, State, Window};
 use uuid::Uuid;
 
 use crate::state::AppState;
@@ -58,6 +58,27 @@ struct NotesChanged {
 fn notes_changed(app: &AppHandle, workspace_id: Uuid) {
     if let Err(err) = app.emit("notes-changed", NotesChanged { workspace_id }) {
         tracing::warn!(error = %err, "failed to emit notes-changed");
+    }
+}
+
+/// Payload of the `doc-remote-update` event. `origin` is the label of the window that made the
+/// edit; that window already has the update and ignores it.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DocUpdate {
+    doc_id: Uuid,
+    update: Vec<u8>,
+    origin: String,
+}
+
+fn doc_updated(app: &AppHandle, window: &Window, doc_id: Uuid, update: &[u8]) {
+    let payload = DocUpdate {
+        doc_id,
+        update: update.to_vec(),
+        origin: window.label().to_owned(),
+    };
+    if let Err(err) = app.emit("doc-remote-update", payload) {
+        tracing::warn!(error = %err, "failed to emit doc-remote-update");
     }
 }
 
@@ -128,6 +149,7 @@ pub async fn load_doc(state: State<'_, AppState>, doc_id: Uuid) -> CmdResult<Res
 #[tauri::command]
 pub async fn apply_local_update(
     app: AppHandle,
+    window: Window,
     state: State<'_, AppState>,
     request: Request<'_>,
 ) -> CmdResult<NoteMeta> {
@@ -142,6 +164,7 @@ pub async fn apply_local_update(
     let doc_id = Uuid::parse_str(doc_id)?;
     let before = state.store().get_note(doc_id)?;
     let note = state.store().apply_local_update(doc_id, update)?;
+    doc_updated(&app, &window, doc_id, update);
     if note.updated_at != before.updated_at {
         notes_changed(&app, note.workspace_id);
     }

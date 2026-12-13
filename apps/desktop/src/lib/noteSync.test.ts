@@ -3,6 +3,7 @@ import * as Y from "yjs";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
+vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: vi.fn() }));
 
 import type { NoteMeta } from "./ipc";
 import { FLUSH_DELAY_MS, NOTE_FRAGMENT, NoteSync, type SaveState } from "./noteSync";
@@ -42,7 +43,19 @@ describe("NoteSync", () => {
     vi.useRealTimers();
   });
 
-  const open = () => NoteSync.open("doc", { apply, load: async () => base });
+  let push: (update: Uint8Array) => void;
+  let unwatch: ReturnType<typeof vi.fn<() => void>>;
+  const open = () => {
+    unwatch = vi.fn<() => void>();
+    return NoteSync.open("doc", {
+      apply,
+      load: async () => base,
+      watch: async (_id, handler) => {
+        push = handler;
+        return unwatch;
+      },
+    });
+  };
 
   it("loads stored state without sending it back", async () => {
     const sync = await open();
@@ -74,6 +87,20 @@ describe("NoteSync", () => {
     sync.applyRemote(Y.encodeStateAsUpdate(other, before));
     await vi.advanceTimersByTimeAsync(FLUSH_DELAY_MS * 2);
     expect(apply).not.toHaveBeenCalled();
+  });
+
+  it("applies updates pushed from another window and stops watching on close", async () => {
+    const sync = await open();
+    const other = new Y.Doc();
+    Y.applyUpdate(other, base);
+    const before = Y.encodeStateVector(other);
+    other.getXmlFragment(NOTE_FRAGMENT).insert(1, [new Y.XmlText("!")]);
+    push(Y.encodeStateAsUpdate(other, before));
+    expect(sync.fragment.toString()).toBe("Hello!");
+    await vi.advanceTimersByTimeAsync(FLUSH_DELAY_MS * 2);
+    expect(apply).not.toHaveBeenCalled();
+    await sync.close();
+    expect(unwatch).toHaveBeenCalledOnce();
   });
 
   it("close flushes pending edits immediately", async () => {
