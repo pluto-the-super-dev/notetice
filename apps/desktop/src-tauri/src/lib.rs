@@ -3,6 +3,7 @@
 mod attachments;
 mod commands;
 mod data_dir;
+mod menu;
 mod state;
 
 use anyhow::Context;
@@ -24,6 +25,8 @@ pub fn run() -> anyhow::Result<()> {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .register_uri_scheme_protocol(attachments::SCHEME, attachments::handle)
+        .menu(menu::build)
+        .on_menu_event(|app, event| menu::on_event(app, &event))
         .setup(move |app| {
             app.manage(state::AppState::open(&data_dir)?);
             Ok(())
@@ -40,10 +43,20 @@ pub fn run() -> anyhow::Result<()> {
             commands::update_note_meta,
             commands::delete_note,
             commands::restore_note,
+            commands::purge_notes,
+            commands::empty_trash,
             commands::list_folders,
             commands::create_folder,
             commands::rename_folder,
             commands::delete_folder,
+            commands::move_folder,
+            commands::move_note,
+            commands::duplicate_note,
+            commands::get_profile,
+            commands::set_profile,
+            commands::list_members,
+            commands::list_inbox,
+            commands::mark_inbox_read,
             commands::search,
             commands::get_settings,
             commands::set_setting,

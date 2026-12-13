@@ -4,6 +4,7 @@
 
 pub mod attachments;
 pub mod backup;
+pub mod comments;
 pub mod db;
 pub mod docs;
 pub mod error;
@@ -12,14 +13,18 @@ pub mod ids;
 mod index;
 pub mod meta;
 pub mod notes;
+pub mod order;
+pub mod profile;
 pub mod search;
 
 pub use attachments::Attachment;
+pub use comments::{CommentRef, InboxItem, ThreadKind};
 pub use db::Store;
 pub use docs::DocKind;
 pub use error::{Error, Result};
-pub use meta::{Folder, NoteMeta, NotePatch, Workspace};
+pub use meta::{Folder, Member, NoteMeta, NotePatch, Position, Workspace};
 pub use notes::NoteFilter;
+pub use profile::Profile;
 pub use search::SearchHit;
 
 /// Version of this crate, as declared in `Cargo.toml`.

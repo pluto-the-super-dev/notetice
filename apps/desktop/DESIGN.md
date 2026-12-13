@@ -138,14 +138,14 @@ components:
 
 **Creative North Star: "Letterpress Proof"**
 
-A note is ink pressed onto stock. The editor is a clean proof sheet; the shell is the ink. The sidebar is a single deep blue-black ink slab carrying the wordmark, search, and navigation, while the note list and editor sit on warm off-white proof stock. In dark mode the relationship inverts in value but not in role: the stock becomes ink-toned and the type becomes paper-white, and the sidebar drops to a near-black ink so it still reads as the darker, denser layer.
+A note is ink pressed onto stock. The editor is a clean proof sheet; the shell is the ink. The sidebar is a single deep blue-black ink slab carrying the wordmark, search, and navigation, while the tab strip and editor sit on warm off-white proof stock. In dark mode the relationship inverts in value but not in role: the stock becomes ink-toned and the type becomes paper-white, and the sidebar drops to a near-black ink so it still reads as the darker, denser layer.
 
 The window is dense and quiet, built for all-day, keyboard-first use. Colour never decorates; it does one of three jobs: shell (ink), selection and focus (one amber accent), or danger (proof red). Everything else is a value step within ink or stock. One sturdy system grotesk carries every role, and every spacing value sits on a 4px grid.
 
 The signature is the registration mark beside the note title: a printer's crop mark that reports whether the note is on disk. Save state is carried in line form (dashed, solid, struck through), not in hue. The world refuses the grey-on-grey sidebar-plus-white-page default.
 
 **Key Characteristics:**
-- Three-column grid: ink sidebar (232px), proof-stock list (260 to 320px), editor sheet (fluid, content capped at 760px).
+- Two-column grid: ink sidebar (260px) holding a tree of folders and notes, then the editor column: a list-stock tab strip over the proof sheet (fluid, content capped at 760px).
 - Ink appears only on the sidebar and the transient toast; stock carries all content.
 - One accent hue (amber, hue 65–78) for selection, pressed toggles, focus, caret, and text selection.
 - Proof red (hue 27) only for destructive hover and save errors.
@@ -173,7 +173,7 @@ Ink on paper: a cool blue-black ink (hue 268) against warm cream stock (hue 95),
 - **List Stock** (stock-list): the note-list pane, one step darker than the sheet in light mode and one step deeper in dark mode, so the sheet is always the lightest working surface.
 - **Raised Stock** (stock-raised): secondary buttons, selects, and BlockNote menus.
 - **Sunk Stock** (stock-sunk): icon-button hover and the Trash banner.
-- **Row Hover** (row-hover): note-row hover.
+- **Row Hover** (row-hover): tab, menu-item, and Trash-row hover.
 - **Rule** (rule): 1px dividers between panes, rows, and the toolbar; also the stock-side scrollbar thumb.
 - **Type Ink / Muted Type** (text, text-muted): body text and secondary text (dates, counts, snippets, untitled placeholders).
 
@@ -194,7 +194,7 @@ Ink on paper: a cool blue-black ink (hue 268) against warm cream stock (hue 95),
 - **Title** (600, 17px, 24px, -0.01em): the note-list pane heading (All notes, Trash, folder name).
 - **Wordmark** (500, 17px, 24px, 0.22em): the lowercase "note-tice!" wordmark atop the sidebar only.
 - **Body** (400, 14px, 20px): base UI text: navigation, rows (titles at 500), buttons (500), search.
-- **Body Small** (400, 13px): note-row snippets (two-line clamp) and empty-folder text.
+- **Body Small** (400, 13px): tab titles, menu items, breadcrumb, and empty-section text.
 - **Label** (12px, 16px, tabular numerals): note counts, row dates, row flags, and the "Folders" section heading (600). Sentence case; never uppercase.
 
 ### Named Rules
@@ -204,7 +204,9 @@ Ink on paper: a cool blue-black ink (hue 268) against warm cream stock (hue 95),
 
 ## Layout
 
-A fixed three-column grid fills the window: sidebar 232px, note list `minmax(260px, 320px)`, editor `minmax(0, 1fr)`. Below 900px the first two columns narrow to 200px and 240px. Each column scrolls independently; the body never scrolls.
+A two-column grid fills the window: sidebar 260px (232px below 900px; 0 when hidden), editor column `minmax(0, 1fr)`. The editor column stacks a tab strip, a 40px toolbar (breadcrumb left, note actions right), and the proof sheet. The sidebar and the sheet scroll independently; the body never scrolls.
+
+The title-bar row is 32px (40px in full screen, where the traffic lights are gone): the sidebar's top strip and the tab strip share it, and the titlebar controls (sidebar, Inbox, New note; three 24px buttons) float in it, right of the traffic lights in a window and 12px from the corner in full screen. With the sidebar hidden, the tab strip pads left to clear them.
 
 All spacing comes from one 4px grid (4, 8, 12, 16, 20, 24, 32, 48). The sidebar pads 20px top and 12px sides; the list header pads 20px / 16px; rows pad 12px. The editor toolbar is a 48px bar; the proof sheet is centred at a maximum of 760px with 48px top padding and 30vh of trailing space so the last line can be written mid-screen. The title is inset 54px to align with BlockNote's block text inside its side-menu gutter. Control heights step 24 / 28 / 32px.
 
@@ -215,13 +217,13 @@ All spacing comes from one 4px grid (4, 8, 12, 16, 20, 24, 32, 48). The sidebar 
 Flat. Depth is carried by value steps between ink, list stock, and sheet stock, and by 1px rules between panes and rows. The only shadow in the app is under the toast, which floats over content for a moment; BlockNote menus receive the same shadow colour through the editor theme.
 
 ### Shadow Vocabulary
-- **Toast lift** (`box-shadow: 0 4px 16px var(--shadow-color)`): the transient status toast only.
+- **Toast lift** (`box-shadow: 0 4px 16px var(--shadow-color)`): the transient status toast, and floating raised-stock layers that sit above everything for a moment: context menus and the Trash panel (the same shadow BlockNote's menus get).
 
 **The Flat Stock Rule.** Panes, rows, and buttons never cast shadows. If something needs to stand apart, step its stock value or rule it off.
 
 ## Shapes
 
-One gentle radius (6px) on every interactive shape: nav items, search, buttons, icon buttons, selects, hovered and current note rows, the toast, and BlockNote menus. Keyboard hints use 4px; search-hit marks use 2px. Note rows are square-edged list entries divided by 1px rules at rest and only round off when hovered or selected, where the rule beneath them disappears. Icons are Lucide line icons at 16px (12px in row flags, 14px for small actions), matching the line weight of the rules.
+One gentle radius (6px) on every interactive shape: nav items, tree rows, search, buttons, icon buttons, the top corners of tabs, the toast, context menus, and BlockNote menus. Menu items and tab close buttons use 4px; drop-indicator rules use 2px. Keyboard hints use 4px; search-hit marks use 2px. Note rows are square-edged list entries divided by 1px rules at rest and only round off when hovered or selected, where the rule beneath them disappears. Icons are Lucide line icons at 16px (12px in row flags, 14px for small actions), matching the line weight of the rules.
 
 ## Components
 
@@ -236,16 +238,37 @@ Quiet and functional; nothing shouts.
 ### Inputs / Fields
 - **Search (on ink):** 32px, ink-hover fill, 1px ink-rule border, 6px radius, leading search icon and a trailing shortcut hint in label size. Focus brightens the border to on-ink-muted.
 - **Folder name (on ink):** same geometry with an on-ink-muted border.
-- **Folder select (on stock):** 28px, raised stock, 1px rule border, 6px radius.
 - **Title:** borderless, transparent, Headline type, grows with its content; placeholder in muted type.
 
 ### Navigation
 - **Sidebar items:** 32px minimum height, 16px icon plus label, 12px gap, muted on-ink at rest. Hover fills ink-hover; the current item fills ink-current, turns full on-ink, and goes to 500 weight.
-- **Sections:** "Folders" heading in Label at 600 with an inline add-folder icon; Trash and Export sit below a 1px ink-rule divider at the bottom.
+- **Sections:** collapsible headings (Label at 600 with a 12px chevron that turns 90°) for Pinned (shown only when something is pinned), Inbox (with a tabular count), and Notes (the tree). Section actions (new folder, new note) appear on hover or focus. While searching, the sections give way to a results list (title at 500, two-line snippet with Amber Wash marks). Trash and Export sit below a 1px ink-rule divider at the bottom.
 
-### Note List Rows
-- **Structure:** title (500, ellipsised) and tabular date on one baseline; optional two-line snippet; optional flags (Pinned, Inbox) as 12px icon plus label.
-- **States:** hover fills row-hover and rounds; the current row fills Amber Wash, rounds, and its title turns Press Amber. Untitled notes show a muted, regular-weight placeholder.
+### Tree Rows (on ink)
+28px rows indented 16px per level: a 16px twisty (chevron on folders, empty on notes), a 16px folder or note icon, the ellipsised label, and hover actions (New note in folder, More) as 20px on-ink icon buttons. Rest, hover, and current states follow the sidebar items (muted, ink-hover, ink-current at 500). Untitled notes are italic. A cut item waiting to be pasted is outlined with a 1px dashed on-ink-muted line (line, not hue). While dragging, a 2px amber rule marks "before/after" and a 1px amber outline marks "inside" a folder; amber here is the focus job, nothing new. Pinned and Inbox rows share this shape.
+
+### Tabs
+On the list-stock strip: tabs 28px tall, 112 to 200px wide, 6px top corners, muted at rest, row-hover on hover. The active tab is cut from the sheet: stock fill, 1px rule border on three sides, and it covers the strip's bottom rule so it joins the page below; its title goes to 500. A trashed note's tab title is struck through. Close buttons (20px, 4px radius) show on hover and on the active tab.
+
+### Menus and the Trash panel
+Raised stock with a 1px rule border, 6px radius, and the toast lift; 4px inner padding, 28px items at 13px with a muted 16px icon and a right-aligned tabular shortcut hint; destructive items turn Proof Red on hover or focus. They open with a 160ms rise of 4px on the out-expo curve. The Trash panel lists trashed titles struck through with their tabular dates and a Restore icon button.
+
+### Comments
+- **Page comments** sit between the title and the body, inset 54px like the title: each thread is a raised-stock card with a 1px rule border and 6px radius (BlockNote's thread UI inside, flattened), avatars are initials in paper cream on the brand's near-black ink, drawn locally. A thread opened from the Inbox gets the 2px amber focus outline. "Add a comment" is a quiet muted text button, visible on hover of the sheet or when threads exist; its composer is a raised-stock textarea with Cancel and an ink "Comment" button (Cmd+Enter posts).
+- **Inline comments** mark the commented text with Amber Wash and a 2px amber underline (3px when selected); orphaned marks (deleted threads) are not drawn. The formatting toolbar carries BlockNote's "Add comment".
+- **Comment count** in the editor toolbar: message icon plus a tabular count of open threads; it scrolls to the page comments.
+
+### Inbox (on ink)
+Rows of 20px initials avatar, then "Author commented on/replied on Note" (author and note in on-ink), a two-line excerpt, and a tabular time. Unread rows set author and note at 600: weight, not colour, carries unread. The section count is the unread count.
+
+### Name sheet
+First launch (and "Change your name" from the workspace row menu): a 400px column on stock with the logo, Headline title, muted help text, a 40px raised-stock field with the amber focus ring, and an ink primary button. Renaming shows the same sheet over a 92% stock veil.
+
+### Primary button
+The one primary action on a surface is solid ink on stock (text colour fill, stock text); hover steps to muted type. Everything else stays the raised-stock default.
+
+### Collaboration cursor colour
+The editor sends `#b97a1c` (the light-mode Press Amber as hex) as this user's cursor colour to collaborators. It is data for other people's screens, not a CSS colour in this UI.
 
 ### Toast
 Ink chip at the bottom centre, 8px / 16px padding, 6px radius, the toast-lift shadow, rising 8px into place over 260ms on the out-expo curve.

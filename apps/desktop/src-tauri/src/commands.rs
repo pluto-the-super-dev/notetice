@@ -4,7 +4,10 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use notetice_core::export::ExportFile;
-use notetice_core::{Attachment, Folder, NoteFilter, NoteMeta, NotePatch, SearchHit, Workspace};
+use notetice_core::{
+    Attachment, CommentRef, Folder, InboxItem, Member, NoteFilter, NoteMeta, NotePatch, Position,
+    Profile, SearchHit, Workspace,
+};
 use serde::{Deserialize, Serialize};
 use tauri::ipc::{InvokeBody, Request, Response};
 use tauri::{AppHandle, Emitter, State};
@@ -15,7 +18,12 @@ use crate::state::AppState;
 /// Header carrying the document ID for binary `apply_local_update` requests.
 pub const DOC_ID_HEADER: &str = "notetice-doc-id";
 /// Settings that the frontend may not change.
-const READ_ONLY_SETTINGS: &[&str] = &[notetice_core::db::DEVICE_ID_KEY];
+/// The user ID never changes; the name goes through `set_profile` so membership stays in step.
+const READ_ONLY_SETTINGS: &[&str] = &[
+    notetice_core::db::DEVICE_ID_KEY,
+    notetice_core::db::USER_ID_KEY,
+    notetice_core::db::USER_NAME_KEY,
+];
 const DEFAULT_SEARCH_LIMIT: u32 = 50;
 /// Headers of a binary `save_attachment` request.
 pub const WORKSPACE_ID_HEADER: &str = "notetice-workspace-id";
@@ -175,6 +183,29 @@ pub async fn restore_note(
 }
 
 #[tauri::command]
+pub async fn purge_notes(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    workspace_id: Uuid,
+    note_ids: Vec<Uuid>,
+) -> CmdResult<()> {
+    state.store().purge_notes(&note_ids)?;
+    notes_changed(&app, workspace_id);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn empty_trash(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    workspace_id: Uuid,
+) -> CmdResult<usize> {
+    let count = state.store().empty_trash(workspace_id)?;
+    notes_changed(&app, workspace_id);
+    Ok(count)
+}
+
+#[tauri::command]
 pub async fn list_folders(
     state: State<'_, AppState>,
     workspace_id: Uuid,
@@ -188,10 +219,11 @@ pub async fn create_folder(
     state: State<'_, AppState>,
     workspace_id: Uuid,
     name: String,
+    parent_id: Option<Uuid>,
 ) -> CmdResult<Folder> {
     let folder = state
         .store()
-        .create_folder(workspace_id, name.trim(), None)?;
+        .create_folder(workspace_id, name.trim(), parent_id)?;
     notes_changed(&app, workspace_id);
     Ok(folder)
 }
@@ -221,6 +253,87 @@ pub async fn delete_folder(
     state.store().delete_folder(workspace_id, folder_id)?;
     notes_changed(&app, workspace_id);
     Ok(())
+}
+
+#[tauri::command]
+pub async fn move_folder(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    workspace_id: Uuid,
+    folder_id: Uuid,
+    parent_id: Option<Uuid>,
+    position: Position,
+) -> CmdResult<()> {
+    state
+        .store()
+        .move_folder(workspace_id, folder_id, parent_id, position)?;
+    notes_changed(&app, workspace_id);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn move_note(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    note_id: Uuid,
+    folder_id: Option<Uuid>,
+    position: Position,
+) -> CmdResult<NoteMeta> {
+    let note = state.store().move_note(note_id, folder_id, position)?;
+    notes_changed(&app, note.workspace_id);
+    Ok(note)
+}
+
+#[tauri::command]
+pub async fn duplicate_note(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    note_id: Uuid,
+    folder_id: Option<Uuid>,
+) -> CmdResult<NoteMeta> {
+    let note = state.store().duplicate_note(note_id, folder_id)?;
+    notes_changed(&app, note.workspace_id);
+    Ok(note)
+}
+
+#[tauri::command]
+pub async fn get_profile(state: State<'_, AppState>) -> CmdResult<Profile> {
+    Ok(state.store().profile()?)
+}
+
+#[tauri::command]
+pub async fn set_profile(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    name: String,
+) -> CmdResult<Profile> {
+    let mut store = state.store();
+    let profile = store.set_user_name(&name)?;
+    for ws in store.list_workspaces()? {
+        notes_changed(&app, ws.id);
+    }
+    Ok(profile)
+}
+
+#[tauri::command]
+pub async fn list_members(
+    state: State<'_, AppState>,
+    workspace_id: Uuid,
+) -> CmdResult<Vec<Member>> {
+    Ok(state.store().list_members(workspace_id)?)
+}
+
+#[tauri::command]
+pub async fn list_inbox(
+    state: State<'_, AppState>,
+    workspace_id: Uuid,
+) -> CmdResult<Vec<InboxItem>> {
+    Ok(state.store().inbox(workspace_id)?)
+}
+
+#[tauri::command]
+pub async fn mark_inbox_read(state: State<'_, AppState>, items: Vec<CommentRef>) -> CmdResult<()> {
+    Ok(state.store().mark_inbox_read(&items)?)
 }
 
 #[tauri::command]

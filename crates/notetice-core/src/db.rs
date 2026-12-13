@@ -16,10 +16,17 @@ use crate::ids::new_id;
 const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0001_init.sql"),
     include_str!("migrations/0002_attachments.sql"),
+    include_str!("migrations/0003_note_order.sql"),
+    include_str!("migrations/0004_note_author.sql"),
+    include_str!("migrations/0005_comments.sql"),
 ];
 
 /// Settings key holding this device's UUIDv7.
 pub const DEVICE_ID_KEY: &str = "device_id";
+/// Settings key holding the local user's UUIDv7 (the author of their notes and comments).
+pub const USER_ID_KEY: &str = "user_id";
+/// Settings key holding the local user's display name; absent until they choose one.
+pub const USER_NAME_KEY: &str = "user_name";
 
 /// Handle to the local note-tice! database.
 ///
@@ -28,6 +35,7 @@ pub const DEVICE_ID_KEY: &str = "device_id";
 pub struct Store {
     pub(crate) conn: Connection,
     device_id: Uuid,
+    user_id: Uuid,
     /// yrs client ID for edits made by Rust in this session (fresh per session, never reused).
     client_id: ClientID,
     /// Where attachment files live (`<db dir>/attachments`). `None` for in-memory stores.
@@ -65,11 +73,13 @@ impl Store {
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         migrate(&mut conn)?;
-        let device_id = ensure_device_id(&conn)?;
+        let device_id = ensure_id_setting(&conn, DEVICE_ID_KEY)?;
+        let user_id = ensure_id_setting(&conn, USER_ID_KEY)?;
         let client_id = yrs::Doc::new().client_id();
         Ok(Self {
             conn,
             device_id,
+            user_id,
             client_id,
             attachments_dir: None,
         })
@@ -79,6 +89,12 @@ impl Store {
     #[must_use]
     pub fn device_id(&self) -> Uuid {
         self.device_id
+    }
+
+    /// The UUIDv7 of the person using this database, created on first open.
+    #[must_use]
+    pub fn user_id(&self) -> Uuid {
+        self.user_id
     }
 
     pub(crate) fn client_id(&self) -> ClientID {
@@ -157,23 +173,22 @@ fn migrate(conn: &mut Connection) -> Result<()> {
     Ok(())
 }
 
-fn ensure_device_id(conn: &Connection) -> Result<Uuid> {
+/// Reads a UUID setting, creating it on first use.
+fn ensure_id_setting(conn: &Connection, key: &str) -> Result<Uuid> {
     let existing: Option<String> = conn
-        .query_row(
-            "SELECT value FROM settings WHERE key = ?1",
-            [DEVICE_ID_KEY],
-            |r| r.get(0),
-        )
+        .query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| {
+            r.get(0)
+        })
         .optional()?;
     if let Some(s) = existing {
-        return Uuid::parse_str(&s).map_err(|e| Error::Corrupt(format!("device_id: {e}")));
+        return Uuid::parse_str(&s).map_err(|e| Error::Corrupt(format!("{key}: {e}")));
     }
     let id = new_id();
     conn.execute(
         "INSERT INTO settings (key, value) VALUES (?1, ?2)",
-        params![DEVICE_ID_KEY, id.to_string()],
+        params![key, id.to_string()],
     )?;
-    tracing::info!(device_id = %id, "created device id");
+    tracing::info!(key, id = %id, "created identifier");
     Ok(id)
 }
 
@@ -202,9 +217,14 @@ mod tests {
         let first = Store::open(&path).unwrap();
         let id = first.device_id();
         assert_eq!(id.get_version_num(), 7);
+        let first_user = first.user_id();
+        assert_eq!(first_user.get_version_num(), 7);
+        assert_ne!(first_user, id);
         drop(first);
+        let user = first_user;
         let second = Store::open(&path).unwrap();
         assert_eq!(second.device_id(), id);
+        assert_eq!(second.user_id(), user);
         assert_eq!(second.schema_version().unwrap(), MIGRATIONS.len());
     }
 

@@ -19,7 +19,7 @@ note-tice! adalah aplikasi catatan desktop yang:
 ### 1.1 Tujuan v1
 
 1. Editor catatan berbasis blok (heading, paragraf, checklist, list, kode, kutipan).
-2. Daftar catatan, folder, pin, Inbox, pencarian teks penuh.
+2. Pohon folder dan catatan, pin, komentar dengan Inbox, pencarian teks penuh.
 3. Jendela cepat + pintasan global (tampilan pin + input catatan cepat).
 4. Sinkronisasi folder antar perangkat milik sendiri dan antar anggota tim yang berbagi folder.
 5. Target platform pertama: **macOS**. Kode tetap lintas platform agar versi Windows mudah menyusul.
@@ -152,7 +152,7 @@ notetice/
 
 | Dokumen | Jumlah | Isi | Pemilik di runtime |
 |---|---|---|---|
-| **Meta workspace** | 1 per workspace | daftar catatan, judul, folder, pin, Inbox, tombstone hapus | Rust (`notetice-core`) |
+| **Meta workspace** | 1 per workspace | daftar catatan, judul, folder, pin, anggota, tombstone hapus | Rust (`notetice-core`) |
 | **Isi catatan** | 1 per catatan | blok editor (struktur BlockNote) | Frontend (Yjs) dicerminkan ke Rust (yrs) |
 
 Struktur dokumen meta (Yjs):
@@ -161,14 +161,40 @@ Struktur dokumen meta (Yjs):
 Y.Doc (id = workspace_id)
 ├── Y.Map "workspace" → { name }
 ├── Y.Map "notes"     → note_id → Y.Map {
-│                          title, folder_id, pinned, in_inbox,
-│                          created_at, updated_at, deleted_at }
-└── Y.Map "folders"   → folder_id → Y.Map { name, parent_id, created_at, deleted_at }
+│                          title, folder_id, pinned, in_inbox, order,
+│                          created_by, created_at, updated_at, deleted_at }
+├── Y.Map "folders"   → folder_id → Y.Map { name, parent_id, order, created_at, deleted_at }
+└── Y.Map "members"   → user_id → Y.Map { name, updated_at }
 ```
+
+**Identitas & anggota (Fase 1.6).** Setiap instalasi punya `user_id` (UUIDv7, dibuat sekali, disimpan di `settings`) dan nama tampilan yang ditanyakan saat aplikasi pertama dibuka. Nama itu ditulis ke `members` di setiap workspace supaya kolaborator melihat siapa penulis catatan/komentar. Catatan menyimpan `created_by`; catatan dari sebelum ada identitas tidak punya kunci ini dan dianggap milik pengguna lokal (semuanya dibuat di instalasi satu pengguna). Saat Fase 3, perangkat kedua milik orang yang sama harus memilih identitas yang sudah ada ketika bergabung ke workspace, bukan membuat yang baru.
+
+`in_inbox` sudah tidak dipakai UI sejak Fase 1.6 (Inbox kini berisi komentar, lihat di bawah). Kuncinya tetap ada di dokumen karena data tersinkron tidak dihapus permanen; nilainya diabaikan.
+
+**Komentar (Fase 1.6).** Thread komentar disimpan **di dalam dokumen isi catatan itu sendiri**, di `Y.Map "threads"`, dengan layout `YjsThreadStore` milik BlockNote (lihat `crates/notetice-core/src/comments.rs`), sehingga ikut tersinkron bersama catatannya tanpa format file baru:
+
+```
+Y.Map "threads" → thread_id → Y.Map { id, createdAt, updatedAt, resolved, resolvedBy,
+                                      resolvedUpdatedAt, metadata, deletedAt?,
+                                      comments: Y.Array<Y.Map { id, userId, createdAt,
+                                        updatedAt, deletedAt?, body, reactionsByUser, metadata }> }
+```
+
+Komentar inline ditandai *mark* di teks; komentar halaman punya `metadata: { kind: "page" }` dan tanpa mark. Frontend menulis lewat `NoteThreadStore` sendiri (bukan `YjsThreadStore` bawaan) agar ID-nya UUIDv7 dan **hapus selalu soft delete** (`deletedAt`, body dikosongkan; thread yang dihapus tetap ada, ditandai `deletedAt` dan `resolved`). Reaksi dinonaktifkan karena menghapus reaksi berarti menghapus entri map. Layout ini milik BlockNote; perubahan versi BlockNote harus dicek dengan fixture `tests/fixtures/blocknote-comments.bin` (`apps/desktop/scripts/make-comments-fixture.mjs`).
+
+**Tampilan komentar (Fase 1.7).** Komentar inline tampil sebagai kartu di margin kanan, sejajar dengan teks yang dikomentari (kartu yang bertabrakan didorong ke bawah), bukan popover BlockNote. Lembar catatan menyisakan kolom itu dan menyempit mengikuti jendela, jadi tidak ada scroll horizontal. Tombol komentar di toolbar (bukan tombol terpisah) menyembunyikan/menampilkan kolom bila ada komentar inline (disimpan di `localStorage`, hanya UI). Klik teks berkomentar, atau menaruh kursor di baris (blok) yang memuatnya, mengaktifkan kartunya; komentar halaman tetap di bawah judul.
+
+**Inbox** berisi komentar orang lain (bukan pengguna lokal) yang menyangkut pengguna, seperti Notion: komentar di thread yang pernah ia tulis, dan thread baru di catatan yang ia buat. Komentar yang dihapus dan catatan di Sampah tidak ditampilkan. Status dibaca disimpan **lokal saja** (`inbox_reads`, tidak tersinkron antar perangkat milik sendiri — batasan yang diketahui). Membalas sebuah thread menandai komentar sebelumnya di thread itu sebagai sudah dibaca. Sebelum Fase 3 belum ada komentar dari orang lain, jadi Inbox kosong dalam pemakaian nyata.
+
+`order` adalah kunci *fractional index* (string digit base-62, dibandingkan sebagai string) untuk urutan manual di antara saudara (catatan dalam satu folder, atau folder dalam satu induk). Memindahkan item hanya menulis `order` item itu sendiri, sehingga pemindahan serentak dari dua perangkat tetap bergabung bersih; kunci yang kebetulan sama diurutkan berdasarkan ID. Kunci ini opsional: entri tanpa `order` (data lama) diurutkan setelah yang punya kunci — catatan menurut `created_at`, folder menurut nama — dan baru diberi kunci saat saudaranya dipindah. Penambahan kunci ini tidak mengubah format file `.ntc` (isinya tetap update Yjs), jadi versi format tidak naik.
+
+Folder boleh bertingkat lewat `parent_id`. Pembaca menghitung induk *efektif*: induk yang hilang atau terhapus dianggap akar, dan siklus (mungkin terjadi bila dua perangkat memindahkan folder ke dalam satu sama lain secara serentak) diputus secara deterministik pada folder dengan ID terkecil di siklus itu, sehingga semua perangkat melihat pohon yang sama. Memindahkan folder ke dirinya sendiri atau ke subfoldernya ditolak saat menulis.
 
 Isi catatan disimpan di `Y.XmlFragment` bernama `"document-store"` (BlockNote diikat ke fragment ini). Timestamp ditulis sebagai integer (aman untuk JS); pembaca juga menerima float.
 
 Menghapus catatan = mengisi `deleted_at` (tombstone), bukan menghapus entri. Ini memastikan penghapusan tersebar ke semua perangkat.
+
+**Hapus permanen (Fase 1.7).** Dari Sampah, catatan bisa dihapus permanen (satu per satu atau "Empty trash"). Entri di dokumen meta **tetap ada** dan hanya mendapat `purged_at` (di samping `deleted_at`), sehingga penghapusan tetap tersebar. Yang benar-benar dibuang secara lokal: dokumen isi catatan, `notes_index`, `notes_fts`, `comments_index`, dan status dibaca Inbox. Catatan yang sudah di-purge tidak muncul lagi saat indeks dibangun ulang dan tidak bisa dipulihkan. File lampiran tidak dihapus (bisa dipakai bersama catatan lain); pembersihan lampiran yatim ditunda. Di Fase 3, perangkat yang menerima dokumen isi untuk catatan ber-`purged_at` harus mengabaikannya.
 
 ### 5.2 Skema SQLite
 
@@ -208,7 +234,7 @@ CREATE TABLE notes_index (
   title         TEXT NOT NULL DEFAULT '',
   folder_id     TEXT,
   pinned        INTEGER NOT NULL DEFAULT 0,
-  in_inbox      INTEGER NOT NULL DEFAULT 0,
+  in_inbox      INTEGER NOT NULL DEFAULT 0,   -- tidak dipakai UI sejak Fase 1.6
   created_at    INTEGER NOT NULL,
   updated_at    INTEGER NOT NULL,
   deleted_at    INTEGER
@@ -244,6 +270,31 @@ CREATE TABLE sync_cursor (
   source_device   TEXT NOT NULL,
   last_seq        INTEGER NOT NULL,
   PRIMARY KEY (workspace_id, source_device)
+);
+
+-- Komentar dari dokumen catatan (cache turunan, dibangun ulang bersama indeks lain).
+-- ID komentar bisa terulang di catatan hasil duplikat, jadi kuncinya (note_id, comment_id).
+CREATE TABLE comments_index (
+  note_id       TEXT NOT NULL,
+  comment_id    TEXT NOT NULL,
+  thread_id     TEXT NOT NULL,
+  workspace_id  TEXT NOT NULL,
+  author_id     TEXT,
+  kind          TEXT NOT NULL,           -- 'inline' | 'page'
+  position      INTEGER NOT NULL,        -- 0 = memulai thread
+  created_at    INTEGER NOT NULL,
+  deleted_at    INTEGER,
+  resolved      INTEGER NOT NULL DEFAULT 0,
+  excerpt       TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (note_id, comment_id)
+);
+
+-- Item Inbox yang sudah dibaca (lokal saja, tidak tersinkron, bukan cache)
+CREATE TABLE inbox_reads (
+  note_id     TEXT NOT NULL,
+  comment_id  TEXT NOT NULL,
+  read_at     INTEGER NOT NULL,
+  PRIMARY KEY (note_id, comment_id)
 );
 
 -- Perangkat yang dikenal di workspace (dari device.json)
@@ -287,7 +338,7 @@ CREATE TABLE devices (
 - Dipanggil/disembunyikan dengan pintasan global. Default: `Option+Shift+N` (macOS) / `Alt+Shift+N` (Windows). Bisa diubah di pengaturan.
 - Selalu di atas jendela lain, tanpa title bar, tidak muncul di Dock/taskbar.
 - **Bagian atas:** tampilan yang dipilih pengguna — catatan yang di-pin (satu catatan atau daftar pin), termasuk checklist yang bisa dicentang langsung.
-- **Bagian bawah:** kolom input catatan cepat. `Enter` menyimpan ke **Inbox** (`in_inbox = 1`), `Shift+Enter` baris baru.
+- **Bagian bawah:** kolom input catatan cepat dengan **halaman tujuan** yang dipilih langsung (pencarian halaman; default: halaman terakhir yang dipakai). `Enter` menambahkan teks sebagai blok baru di akhir halaman itu, `Shift+Enter` baris baru. Tidak ada tempat singgah: catatan langsung masuk ke halaman yang dimaksud, jadi tidak perlu dipilah lagi. *(Diubah 2026-11-21; sebelumnya disimpan ke Inbox.)*
 - `Esc` menyembunyikan jendela. Opsi pengaturan: sembunyikan saat kehilangan fokus.
 - Posisi dan ukuran terakhir diingat.
 - Ikon tray/menu bar: buka jendela utama, tampilkan jendela cepat, keluar.
@@ -551,9 +602,17 @@ Ikon kecil di sidebar dan jendela cepat: *Tersinkron*, *Menyinkron…*, *Menungg
 | `create_note(workspace_id, folder_id?, in_inbox?)` | Mengembalikan metadata catatan baru (ID-nya = ID dokumen isi) |
 | `load_doc(doc_id)` | State biner dokumen |
 | `apply_local_update(doc_id, update)` | Menerapkan update dari editor |
-| `update_note_meta(note_id, patch)` | Judul, pin, folder, inbox |
+| `update_note_meta(note_id, patch)` | Judul, pin, folder (`inInbox` masih diterima tapi tidak dipakai UI) |
+| `move_note(note_id, folder_id?, position)` | Pindah ke folder dan/atau ubah urutan; `position`: `{kind: first\|last}` atau `{kind: after, id}` |
+| `duplicate_note(note_id, folder_id?)` | Salin judul + isi ke catatan baru (ID baru, judul "… (copy)") |
 | `delete_note(note_id)` / `restore_note(note_id)` | Soft delete |
-| `list_folders(workspace_id)` / `create_folder(workspace_id, name)` / `rename_folder(...)` / `delete_folder(...)` | Folder (hapus = tombstone; catatannya dipindah keluar folder, tidak ikut terhapus) |
+| `purge_notes(workspace_id, note_ids)` / `empty_trash(workspace_id)` | Hapus permanen catatan di Sampah (tombstone tetap, isi dibuang); ditolak bila catatan belum di Sampah |
+| `list_folders(workspace_id)` / `create_folder(workspace_id, name, parent_id?)` / `rename_folder(...)` / `delete_folder(...)` | Folder bertingkat (hapus = tombstone; catatan dan subfoldernya naik ke induk folder itu, tidak ikut terhapus) |
+| `move_folder(workspace_id, folder_id, parent_id?, position)` | Pindah ke induk lain dan/atau ubah urutan; ditolak bila tujuannya folder itu sendiri atau subfoldernya |
+| `get_profile()` / `set_profile(name)` | Pengguna lokal (`userId`, `name`); `set_profile` juga mencatat nama di `members` setiap workspace |
+| `list_members(workspace_id)` | Anggota workspace (untuk nama penulis komentar); `isOwner` menandai pembuat workspace (`created_by` di map `workspace`; bila kosong dianggap pengguna lokal). Role yang membatasi akses ditunda ke Fase 3 |
+| `list_workspaces()` / `create_workspace(name)` | UI: nama workspace di sidebar membuka daftar + "New workspace…"; workspace terakhir disimpan di setting `ui.workspace`, tab di `ui.tabs.<workspace_id>` |
+| `list_inbox(workspace_id)` / `mark_inbox_read(items)` | Inbox komentar; `items`: `[{noteId, commentId}]` |
 | `search(workspace_id, query, limit?)` | FTS5; input bebas diubah jadi query prefix aman, judul berbobot lebih tinggi, snippet dari isi |
 | `write_export_files(dir, files)` | Menulis hasil ekspor Markdown (path disanitasi, tulis atomik); konversi Markdown dilakukan di frontend dengan BlockNote |
 | `app_info()` | Versi, data dir, device_id |
@@ -568,6 +627,7 @@ Ikon kecil di sidebar dan jendela cepat: *Tersinkron*, *Menyinkron…*, *Menungg
 | `doc-remote-update` | `{ doc_id, update }` |
 | `notes-changed` | `{ workspace_id }` |
 | `sync-status` | `{ workspace_id, state, detail? }` |
+| `menu` | ID item menu aplikasi: `new-note`, `new-tab`, `close-tab` (⌘N / ⌘T / ⌘W; ⌘W menutup tab, bukan jendela) |
 
 ---
 
@@ -586,16 +646,35 @@ Ikon kecil di sidebar dan jendela cepat: *Tersinkron*, *Menyinkron…*, *Menungg
 - [x] Pencarian FTS5
 - [x] Ekspor ke Markdown (per catatan & seluruh workspace)
 
-Catatan Fase 1: UI menampilkan satu workspace ("Personal", dibuat otomatis) dan folder satu tingkat (model tetap punya `parent_id`). Sampah hanya bisa dipulihkan, tidak ada hapus permanen (tombstone tersinkron). Arah visual jendela utama ("Letterpress proof") dicatat di `apps/desktop/.impeccable/surfaces/` dan `apps/desktop/PRODUCT.md`.
+Catatan Fase 1: UI menampilkan satu workspace ("Personal", dibuat otomatis); folder bertingkat ditambahkan di Fase 1.5. Sampah awalnya hanya bisa dipulihkan; hapus permanen ditambahkan di Fase 1.7 (tombstone tetap tersinkron). Arah visual jendela utama ("Letterpress proof") dicatat di `apps/desktop/.impeccable/surfaces/` dan `apps/desktop/PRODUCT.md`.
 
 **Selesai bila:** bisa dipakai sehari-hari di satu perangkat tanpa kehilangan data setelah restart/crash.
 
+### Fase 1.5 — Navigasi ala Notion
+- [x] Urutan manual (`order`, fractional index) untuk folder dan catatan; folder bertingkat dengan pemutus siklus
+- [x] `move_folder`, `move_note`, `duplicate_note`; hapus folder menaikkan isinya ke induk
+- [x] Sidebar berbentuk pohon (expand/collapse, drag untuk mengurutkan/memindah, potong/salin/tempel), bagian Pinned & Inbox, panel Sampah, hasil pencarian di sidebar
+- [x] Kolom daftar catatan dihapus; tab di atas editor (beberapa catatan dari folder mana pun, dipulihkan setelah restart)
+- [x] Tombol titlebar (sidebar, Inbox, catatan baru) yang menempel di pojok kiri atas saat layar penuh; menu aplikasi dengan ⌘W = tutup tab
+
+### Fase 1.6 — Komentar & Inbox
+- [x] Identitas pengguna lokal (`user_id`, nama saat pertama buka), `members` dan `created_by` di dokumen meta
+- [x] Komentar inline (pada teks) dan komentar halaman, disimpan di dokumen catatan; hapus = soft delete; ID UUIDv7
+- [x] `comments_index` + Inbox (komentar orang lain yang menyangkut pengguna) + status dibaca lokal
+- [x] Inbox lama (`in_inbox`) dihapus dari UI
+
+### Fase 1.7 — Menutup celah Fase 1
+- [x] Hapus permanen dari Sampah (per catatan dan "Empty trash"), tombstone tetap
+- [x] Halaman Profile (nama, user ID, anggota workspace, label Owner); role ditunda ke Fase 3
+- [x] Buat workspace baru dan pindah workspace; workspace terakhir dan tab diingat per workspace
+- [x] Komentar inline sebagai kartu di margin (tampil/sembunyi, sorot saat kursor di barisnya)
+
 ### Fase 2 — Jendela cepat
 - [ ] Jendela `quick` + pintasan global yang bisa diubah
-- [ ] Tampilan pin + checklist interaktif + input catatan cepat ke Inbox
+- [ ] Tampilan pin + checklist interaktif + input catatan cepat langsung ke halaman yang dipilih
 - [ ] Ikon tray/menu bar, single-instance
 
-**Selesai bila:** dari aplikasi apa pun, pintasan → ketik → Enter → catatan tersimpan dalam < 1 detik.
+**Selesai bila:** dari aplikasi apa pun, pintasan → (pilih halaman) → ketik → Enter → teks tersimpan di halaman itu dalam < 1 detik.
 
 ### Fase 3 — Sinkronisasi folder
 - [ ] Format `.ntc` + parser + tes fuzz

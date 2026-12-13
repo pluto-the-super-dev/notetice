@@ -24,6 +24,14 @@ pub enum Error {
     #[error("invalid CRDT update: {0}")]
     InvalidUpdate(String),
 
+    /// A value from the caller was rejected.
+    #[error("invalid input: {0}")]
+    InvalidInput(String),
+
+    /// A move would break the folder tree (e.g. a folder into its own subfolder).
+    #[error("invalid move: {0}")]
+    InvalidMove(String),
+
     /// The requested item does not exist.
     #[error("{kind} not found: {id}")]
     NotFound {
