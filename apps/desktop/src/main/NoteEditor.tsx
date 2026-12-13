@@ -391,7 +391,7 @@ function useTitle(note: NoteMeta, onError: (message: string) => void) {
   return { title, setTitle, state, flush };
 }
 
-const LIGHT_THEME: Theme = {
+export const LIGHT_THEME: Theme = {
   colors: {
     editor: { text: "var(--text)", background: "var(--stock)" },
     menu: { text: "var(--text)", background: "var(--stock-raised)" },
