@@ -765,6 +765,11 @@ kbd {
   border-bottom: 1px solid var(--rule);
 }
 
+.trash-empty {
+  align-self: flex-start;
+  margin-top: var(--space-2);
+}
+
 .trash-panel-title {
   font-size: 14px;
   font-weight: 600;

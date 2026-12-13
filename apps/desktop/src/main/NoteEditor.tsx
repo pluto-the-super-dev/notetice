@@ -34,6 +34,7 @@ interface NoteEditorProps {
   onPatch: (patch: NotePatch) => void;
   onDelete: () => void;
   onRestore: () => void;
+  onPurge: () => void;
   onError: (message: string) => void;
   toolbarExtra?: React.ReactNode;
   toolbarStart?: React.ReactNode;
@@ -132,10 +133,16 @@ export function NoteEditor(props: NoteEditorProps) {
         </div>
         <div className="toolbar-actions">
           {trashed ? (
-            <button type="button" className="button" onClick={props.onRestore}>
-              <RotateCcw size={16} aria-hidden="true" />
-              Restore
-            </button>
+            <>
+              <button type="button" className="button" onClick={props.onRestore}>
+                <RotateCcw size={16} aria-hidden="true" />
+                Restore
+              </button>
+              <button type="button" className="button" onClick={props.onPurge}>
+                <Trash2 size={16} aria-hidden="true" />
+                Delete permanently
+              </button>
+            </>
           ) : (
             <>
               <button

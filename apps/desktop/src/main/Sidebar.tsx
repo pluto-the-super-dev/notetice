@@ -57,6 +57,8 @@ interface SidebarProps {
   inboxSignal: number;
   actions: NoteActions;
   onRestore: (noteId: Uuid) => void;
+  onPurge: (note: NoteMeta) => void;
+  onEmptyTrash: () => void;
   onExportAll: () => void;
 }
 
@@ -379,6 +381,8 @@ export function Sidebar(props: SidebarProps) {
             activeNoteId={props.activeNoteId}
             onOpen={(id, inNewTab) => actions.open(id, inNewTab)}
             onRestore={props.onRestore}
+            onPurge={props.onPurge}
+            onEmptyTrash={props.onEmptyTrash}
             onClose={closeTrash}
           />
         )}
@@ -403,6 +407,8 @@ function TrashPanel(props: {
   activeNoteId: Uuid | null;
   onOpen: (noteId: Uuid, inNewTab: boolean) => void;
   onRestore: (noteId: Uuid) => void;
+  onPurge: (note: NoteMeta) => void;
+  onEmptyTrash: () => void;
   onClose: () => void;
 }) {
   const { onClose } = props;
@@ -445,6 +451,11 @@ function TrashPanel(props: {
       <div className="trash-panel-head">
         <h2 className="trash-panel-title">Trash</h2>
         <span className="trash-panel-note">Restore a note to edit it again.</span>
+        {props.notes.length > 0 && (
+          <button type="button" className="button trash-empty" onClick={props.onEmptyTrash}>
+            Empty trash
+          </button>
+        )}
       </div>
       {props.notes.length === 0 ? (
         <p className="trash-panel-empty">Trash is empty.</p>
@@ -476,6 +487,15 @@ function TrashPanel(props: {
                 onClick={() => props.onRestore(note.id)}
               >
                 <RotateCcw size={14} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className="icon-button"
+                aria-label={`Delete ${displayTitle(note.title)} permanently`}
+                title="Delete permanently"
+                onClick={() => props.onPurge(note)}
+              >
+                <Trash2 size={14} aria-hidden="true" />
               </button>
             </li>
           ))}

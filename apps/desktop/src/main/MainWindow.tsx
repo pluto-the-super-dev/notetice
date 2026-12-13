@@ -1,5 +1,5 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { open, save } from "@tauri-apps/plugin-dialog";
+import { ask, open, save } from "@tauri-apps/plugin-dialog";
 import { Download, Inbox, PanelLeft, SquarePen } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { referencedAttachments } from "../lib/attachments";
@@ -31,6 +31,7 @@ import {
   onMenu,
   onNotesChanged,
   type Profile,
+  purgeNotes,
   renameFolder,
   restoreNote,
   type SearchHit,
@@ -569,6 +570,32 @@ function WorkspaceWindow(props: {
     [fail, report],
   );
 
+  const purge = useCallback(
+    async (notes: NoteMeta[]) => {
+      if (!workspaceId || notes.length === 0) return;
+      const what =
+        notes.length === 1 && notes[0]
+          ? `“${displayTitle(notes[0].title)}”`
+          : `${notes.length} notes`;
+      try {
+        const ok = await ask(`Delete ${what} permanently? This cannot be undone.`, {
+          title: "Delete permanently",
+          kind: "warning",
+          okLabel: "Delete",
+        });
+        if (!ok) return;
+        await purgeNotes(
+          workspaceId,
+          notes.map((n) => n.id),
+        );
+        report(`Deleted ${what} permanently.`);
+      } catch (err) {
+        fail(err);
+      }
+    },
+    [workspaceId, report, fail],
+  );
+
   const exportNote = useCallback(
     async (note: NoteMeta) => {
       try {
@@ -690,6 +717,8 @@ function WorkspaceWindow(props: {
           inboxSignal={inboxSignal}
           actions={actions}
           onRestore={restore}
+          onPurge={(note) => void purge([note])}
+          onEmptyTrash={() => void purge(trash)}
           onExportAll={() => void exportAll()}
         />
       </div>
@@ -711,6 +740,7 @@ function WorkspaceWindow(props: {
             onPatch={patch}
             onDelete={() => trashNote(activeNote.id)}
             onRestore={() => restore(activeNote.id)}
+            onPurge={() => void purge([activeNote])}
             onError={report}
             onSaveState={onSaveState}
             user={{ id: me, name: props.profile.name }}

@@ -43,6 +43,8 @@ pub fn run() -> anyhow::Result<()> {
             commands::update_note_meta,
             commands::delete_note,
             commands::restore_note,
+            commands::purge_notes,
+            commands::empty_trash,
             commands::list_folders,
             commands::create_folder,
             commands::rename_folder,

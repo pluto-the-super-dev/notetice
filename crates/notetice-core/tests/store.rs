@@ -483,3 +483,54 @@ fn search_matches_titles_and_bodies_with_prefixes_and_diacritics() {
     store.delete_note(grocery).unwrap();
     assert!(store.search(ws, "milk", 20).unwrap().is_empty());
 }
+
+#[test]
+fn purging_deletes_content_and_index_but_keeps_the_tombstone() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("notetice.db");
+    let mut store = Store::open(&path).unwrap();
+    let ws = store.create_workspace("Personal").unwrap().id;
+    let keep = store.create_note(ws, None, false).unwrap();
+    let gone = store.create_note(ws, None, false).unwrap();
+    store.apply_local_update(gone.id, FIXTURE).unwrap();
+
+    // Only trashed notes can be purged.
+    assert!(matches!(
+        store.purge_notes(&[gone.id]),
+        Err(Error::InvalidInput(_))
+    ));
+    store.delete_note(gone.id).unwrap();
+    store.purge_notes(&[gone.id]).unwrap();
+
+    assert!(store.list_notes(ws, NoteFilter::Trash).unwrap().is_empty());
+    assert!(store.get_note(gone.id).is_err());
+    assert!(store.load_doc(gone.id).is_err());
+    assert!(store.restore_note(gone.id).is_err());
+    assert!(store.search(ws, "Grocery", 10).unwrap().is_empty());
+    assert_eq!(
+        ids(&store.list_notes(ws, NoteFilter::All).unwrap()),
+        [keep.id]
+    );
+
+    // The meta document still has the tombstone, so a rebuilt index does not bring it back.
+    store.rebuild_index().unwrap();
+    assert!(store.get_note(gone.id).is_err());
+    assert!(store.search(ws, "Grocery", 10).unwrap().is_empty());
+}
+
+#[test]
+fn emptying_the_trash_purges_every_trashed_note() {
+    let mut store = Store::open_in_memory().unwrap();
+    let ws = store.create_workspace("Personal").unwrap().id;
+    let live = store.create_note(ws, None, false).unwrap();
+    for _ in 0..2 {
+        let n = store.create_note(ws, None, false).unwrap();
+        store.delete_note(n.id).unwrap();
+    }
+    assert_eq!(store.empty_trash(ws).unwrap(), 2);
+    assert!(store.list_notes(ws, NoteFilter::Trash).unwrap().is_empty());
+    assert_eq!(
+        ids(&store.list_notes(ws, NoteFilter::All).unwrap()),
+        [live.id]
+    );
+}

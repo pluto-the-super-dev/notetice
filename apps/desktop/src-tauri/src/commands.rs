@@ -183,6 +183,29 @@ pub async fn restore_note(
 }
 
 #[tauri::command]
+pub async fn purge_notes(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    workspace_id: Uuid,
+    note_ids: Vec<Uuid>,
+) -> CmdResult<()> {
+    state.store().purge_notes(&note_ids)?;
+    notes_changed(&app, workspace_id);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn empty_trash(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    workspace_id: Uuid,
+) -> CmdResult<usize> {
+    let count = state.store().empty_trash(workspace_id)?;
+    notes_changed(&app, workspace_id);
+    Ok(count)
+}
+
+#[tauri::command]
 pub async fn list_folders(
     state: State<'_, AppState>,
     workspace_id: Uuid,

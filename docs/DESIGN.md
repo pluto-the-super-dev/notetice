@@ -192,6 +192,8 @@ Isi catatan disimpan di `Y.XmlFragment` bernama `"document-store"` (BlockNote di
 
 Menghapus catatan = mengisi `deleted_at` (tombstone), bukan menghapus entri. Ini memastikan penghapusan tersebar ke semua perangkat.
 
+**Hapus permanen (Fase 1.7).** Dari Sampah, catatan bisa dihapus permanen (satu per satu atau "Empty trash"). Entri di dokumen meta **tetap ada** dan hanya mendapat `purged_at` (di samping `deleted_at`), sehingga penghapusan tetap tersebar. Yang benar-benar dibuang secara lokal: dokumen isi catatan, `notes_index`, `notes_fts`, `comments_index`, dan status dibaca Inbox. Catatan yang sudah di-purge tidak muncul lagi saat indeks dibangun ulang dan tidak bisa dipulihkan. File lampiran tidak dihapus (bisa dipakai bersama catatan lain); pembersihan lampiran yatim ditunda. Di Fase 3, perangkat yang menerima dokumen isi untuk catatan ber-`purged_at` harus mengabaikannya.
+
 ### 5.2 Skema SQLite
 
 Lokasi: `<direktori data OS>/Notetice/` via crate `dirs` (`~/Library/Application Support/Notetice/` di macOS, `%APPDATA%\Notetice\` di Windows), sengaja **bukan** `app_data_dir()` Tauri agar tidak ikut berubah bila bundle identifier diganti. Isinya `notetice.db` dan `backups/`. Variabel lingkungan `NOTETICE_DATA_DIR` menimpa lokasi ini; di build dev, cek single-instance dimatikan agar dua instans dengan data dir berbeda bisa berjalan berdampingan untuk menguji sinkronisasi folder di satu mesin.
@@ -602,6 +604,7 @@ Ikon kecil di sidebar dan jendela cepat: *Tersinkron*, *Menyinkron…*, *Menungg
 | `move_note(note_id, folder_id?, position)` | Pindah ke folder dan/atau ubah urutan; `position`: `{kind: first\|last}` atau `{kind: after, id}` |
 | `duplicate_note(note_id, folder_id?)` | Salin judul + isi ke catatan baru (ID baru, judul "… (copy)") |
 | `delete_note(note_id)` / `restore_note(note_id)` | Soft delete |
+| `purge_notes(workspace_id, note_ids)` / `empty_trash(workspace_id)` | Hapus permanen catatan di Sampah (tombstone tetap, isi dibuang); ditolak bila catatan belum di Sampah |
 | `list_folders(workspace_id)` / `create_folder(workspace_id, name, parent_id?)` / `rename_folder(...)` / `delete_folder(...)` | Folder bertingkat (hapus = tombstone; catatan dan subfoldernya naik ke induk folder itu, tidak ikut terhapus) |
 | `move_folder(workspace_id, folder_id, parent_id?, position)` | Pindah ke induk lain dan/atau ubah urutan; ditolak bila tujuannya folder itu sendiri atau subfoldernya |
 | `get_profile()` / `set_profile(name)` | Pengguna lokal (`userId`, `name`); `set_profile` juga mencatat nama di `members` setiap workspace |
@@ -640,7 +643,7 @@ Ikon kecil di sidebar dan jendela cepat: *Tersinkron*, *Menyinkron…*, *Menungg
 - [x] Pencarian FTS5
 - [x] Ekspor ke Markdown (per catatan & seluruh workspace)
 
-Catatan Fase 1: UI menampilkan satu workspace ("Personal", dibuat otomatis); folder bertingkat ditambahkan di Fase 1.5. Sampah hanya bisa dipulihkan, tidak ada hapus permanen (tombstone tersinkron). Arah visual jendela utama ("Letterpress proof") dicatat di `apps/desktop/.impeccable/surfaces/` dan `apps/desktop/PRODUCT.md`.
+Catatan Fase 1: UI menampilkan satu workspace ("Personal", dibuat otomatis); folder bertingkat ditambahkan di Fase 1.5. Sampah awalnya hanya bisa dipulihkan; hapus permanen ditambahkan di Fase 1.7 (tombstone tetap tersinkron). Arah visual jendela utama ("Letterpress proof") dicatat di `apps/desktop/.impeccable/surfaces/` dan `apps/desktop/PRODUCT.md`.
 
 **Selesai bila:** bisa dipakai sehari-hari di satu perangkat tanpa kehilangan data setelah restart/crash.
 
@@ -656,6 +659,11 @@ Catatan Fase 1: UI menampilkan satu workspace ("Personal", dibuat otomatis); fol
 - [x] Komentar inline (pada teks) dan komentar halaman, disimpan di dokumen catatan; hapus = soft delete; ID UUIDv7
 - [x] `comments_index` + Inbox (komentar orang lain yang menyangkut pengguna) + status dibaca lokal
 - [x] Inbox lama (`in_inbox`) dihapus dari UI
+
+### Fase 1.7 — Menutup celah Fase 1
+- [x] Hapus permanen dari Sampah (per catatan dan "Empty trash"), tombstone tetap
+- [ ] Halaman Profile (nama, user ID, anggota workspace, label Owner); role ditunda ke Fase 3
+- [ ] Buat workspace baru dan pindah workspace; workspace terakhir dan tab diingat per workspace
 
 ### Fase 2 — Jendela cepat
 - [ ] Jendela `quick` + pintasan global yang bisa diubah

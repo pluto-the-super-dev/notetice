@@ -190,6 +190,7 @@ impl Store {
                     created_at: row.created_at,
                     updated_at: row.updated_at,
                     deleted_at: row.deleted_at,
+                    purged_at: None,
                 })
             })
             .collect()
@@ -277,6 +278,58 @@ impl Store {
         self.mutate_note(note_id, |txn, m, _| {
             meta::set_note_deleted(txn, m, note_id, None)
         })
+    }
+
+    /// Deletes trashed notes for good: their content, index entries and comments are removed.
+    /// The tombstone stays in the meta document (with `purged_at`) so the deletion still syncs.
+    /// Attachment files are left in place; another note may share them.
+    ///
+    /// # Errors
+    /// Fails with [`Error::InvalidInput`] if a note is not in the trash, or on a database error.
+    pub fn purge_notes(&mut self, note_ids: &[Uuid]) -> Result<()> {
+        let now = now_ms();
+        let client_id = self.client_id();
+        let mut by_ws: Vec<(Uuid, Vec<Uuid>)> = Vec::new();
+        for &id in note_ids {
+            if self.get_note(id)?.deleted_at.is_none() {
+                return Err(Error::InvalidInput(
+                    "the note is not in the trash".to_owned(),
+                ));
+            }
+            let ws = self.note_workspace(id)?;
+            match by_ws.iter_mut().find(|(w, _)| *w == ws) {
+                Some((_, ids)) => ids.push(id),
+                None => by_ws.push((ws, vec![id])),
+            }
+        }
+        let tx = self.conn.transaction()?;
+        for (ws, ids) in by_ws {
+            meta::mutate(&tx, client_id, ws, |txn, m| {
+                for &id in &ids {
+                    meta::set_note_purged(txn, m, id, now)?;
+                }
+                Ok(((), ids.clone()))
+            })?;
+            for id in ids {
+                tx.execute("DELETE FROM docs WHERE id = ?1", [id.to_string()])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Purges every note in the workspace's trash. Returns how many were deleted.
+    ///
+    /// # Errors
+    /// Fails on a database error.
+    pub fn empty_trash(&mut self, workspace_id: Uuid) -> Result<usize> {
+        let ids: Vec<Uuid> = self
+            .list_notes(workspace_id, NoteFilter::Trash)?
+            .into_iter()
+            .map(|n| n.id)
+            .collect();
+        self.purge_notes(&ids)?;
+        Ok(ids.len())
     }
 
     /// Lists live folders of a workspace, sorted by name.

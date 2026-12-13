@@ -161,6 +161,14 @@ export function restoreNote(noteId: Uuid): Promise<NoteMeta> {
   return invoke<NoteMeta>("restore_note", { noteId });
 }
 
+export function purgeNotes(workspaceId: Uuid, noteIds: Uuid[]): Promise<void> {
+  return invoke<void>("purge_notes", { workspaceId, noteIds });
+}
+
+export function emptyTrash(workspaceId: Uuid): Promise<number> {
+  return invoke<number>("empty_trash", { workspaceId });
+}
+
 export function listFolders(workspaceId: Uuid): Promise<Folder[]> {
   return invoke<Folder[]>("list_folders", { workspaceId });
 }

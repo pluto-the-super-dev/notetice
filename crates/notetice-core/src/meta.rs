@@ -69,6 +69,9 @@ pub struct NoteMeta {
     pub updated_at: i64,
     /// Tombstone (unix ms). `Some` means the note is in the trash.
     pub deleted_at: Option<i64>,
+    /// Set when the note was deleted permanently from the trash (unix ms). The tombstone stays
+    /// so the deletion syncs, but the content and every index entry are gone.
+    pub purged_at: Option<i64>,
 }
 
 /// A folder from the meta document.
@@ -239,6 +242,7 @@ fn read_note<T: ReadTxn>(
         created_at: get_int(&m, txn, "created_at").unwrap_or(0),
         updated_at: get_int(&m, txn, "updated_at").unwrap_or(0),
         deleted_at: get_int(&m, txn, "deleted_at"),
+        purged_at: get_int(&m, txn, "purged_at"),
     })
 }
 
@@ -450,6 +454,17 @@ pub(crate) fn set_note_deleted(
 ) -> Result<()> {
     let m = note_map(&meta.notes, txn, note_id)?;
     m.insert(txn, "deleted_at", opt_int(deleted_at));
+    Ok(())
+}
+
+pub(crate) fn set_note_purged(
+    txn: &mut TransactionMut,
+    meta: &MetaDoc,
+    note_id: Uuid,
+    purged_at: i64,
+) -> Result<()> {
+    let m = note_map(&meta.notes, txn, note_id)?;
+    m.insert(txn, "purged_at", opt_int(Some(purged_at)));
     Ok(())
 }
 

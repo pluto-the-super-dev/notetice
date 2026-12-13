@@ -12,6 +12,9 @@ use crate::meta::{self, NoteMeta};
 
 /// Writes a note's metadata into `notes_index` and its title into `notes_fts`.
 pub(crate) fn upsert_note(conn: &Connection, note: &NoteMeta) -> Result<()> {
+    if note.purged_at.is_some() {
+        return remove_note(conn, note.id);
+    }
     conn.execute(
         "INSERT INTO notes_index
            (id, workspace_id, title, folder_id, pinned, in_inbox, created_at, updated_at, deleted_at,
@@ -47,6 +50,20 @@ pub(crate) fn upsert_note(conn: &Connection, note: &NoteMeta) -> Result<()> {
             "INSERT INTO notes_fts (note_id, title, body) VALUES (?1, ?2, '')",
             params![id, note.title],
         )?;
+    }
+    Ok(())
+}
+
+/// Drops a note from every derived cache. Its content document is removed by the caller.
+pub(crate) fn remove_note(conn: &Connection, note_id: Uuid) -> Result<()> {
+    let id = note_id.to_string();
+    for sql in [
+        "DELETE FROM notes_index WHERE id = ?1",
+        "DELETE FROM notes_fts WHERE note_id = ?1",
+        "DELETE FROM comments_index WHERE note_id = ?1",
+        "DELETE FROM inbox_reads WHERE note_id = ?1",
+    ] {
+        conn.execute(sql, [&id])?;
     }
     Ok(())
 }
@@ -107,6 +124,9 @@ pub(crate) fn rebuild(conn: &Connection, client_id: ClientID) -> Result<()> {
         let meta = meta::load(conn, client_id, workspace_id)?;
         for note in meta::all_notes(&meta, workspace_id) {
             upsert_note(conn, &note)?;
+            if note.purged_at.is_some() {
+                continue;
+            }
             if let Some(row) = docs::read_doc(conn, note.id)? {
                 let doc = docs::doc_from_state(&row.state, client_id)?;
                 set_body(conn, note.id, &docs::note_plain_text(&doc))?;
