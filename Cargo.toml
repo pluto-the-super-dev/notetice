@@ -22,6 +22,7 @@ tempfile = "3.27.0"
 uuid = { version = "1.29.3", features = ["v7", "serde"] }
 tauri = { version = "2.12.7", features = ["tray-icon"] }
 tauri-build = { version = "2.7.6", features = [] }
+tauri-nspanel = "2.1.1"
 tauri-plugin-dialog = "2.8.4"
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-single-instance = "2"

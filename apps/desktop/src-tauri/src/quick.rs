@@ -40,12 +40,30 @@ fn saved_shortcut(store: &Store) -> anyhow::Result<String> {
 
 /// Shows the quick window and focuses it, or hides it when it is already visible.
 pub fn toggle<R: Runtime>(app: &AppHandle<R>) {
+    // AppKit objects must be touched on the main thread; the shortcut callback may not be on it.
+    let handle = app.clone();
+    if let Err(err) = app.run_on_main_thread(move || toggle_now(&handle)) {
+        tracing::warn!(error = %err, "failed to toggle the quick window");
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn toggle_now<R: Runtime>(app: &AppHandle<R>) {
+    use tauri_nspanel::ManagerExt;
+    match app.get_webview_panel(LABEL) {
+        Ok(panel) if panel.is_visible() => panel.hide(),
+        Ok(panel) => panel.show_and_make_key(),
+        Err(err) => tracing::warn!(error = ?err, "quick panel is missing"),
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn toggle_now<R: Runtime>(app: &AppHandle<R>) {
     let Some(window) = app.get_webview_window(LABEL) else {
         tracing::warn!("quick window is missing");
         return;
     };
-    let visible = window.is_visible().unwrap_or(false);
-    let result = if visible {
+    let result = if window.is_visible().unwrap_or(false) {
         window.hide()
     } else {
         window.show().and_then(|()| window.set_focus())
@@ -53,6 +71,42 @@ pub fn toggle<R: Runtime>(app: &AppHandle<R>) {
     if let Err(err) = result {
         tracing::warn!(error = %err, "failed to toggle the quick window");
     }
+}
+
+/// macOS only shows a window over another app's fullscreen Space when it is a non-activating
+/// `NSPanel` that joins every Space as a fullscreen auxiliary window. Converts the quick window
+/// into one; it stays a regular window on other platforms.
+///
+/// # Errors
+/// Fails if the window is missing or cannot be converted.
+#[cfg(target_os = "macos")]
+pub fn make_panel<R: Runtime>(app: &AppHandle<R>) -> anyhow::Result<()> {
+    use tauri_nspanel::{CollectionBehavior, PanelLevel, StyleMask, WebviewWindowExt};
+
+    tauri_nspanel::tauri_panel! {
+        panel!(QuickPanel {
+            config: {
+                can_become_key_window: true,
+                is_floating_panel: true
+            }
+        })
+    }
+
+    let window = app
+        .get_webview_window(LABEL)
+        .context("quick window is missing")?;
+    let panel = window.to_panel::<QuickPanel<R>>()?;
+    panel.set_level(PanelLevel::MainMenu.value());
+    panel.set_collection_behavior(
+        CollectionBehavior::new()
+            .can_join_all_spaces()
+            .full_screen_auxiliary()
+            .value(),
+    );
+    panel
+        .add_style_mask(StyleMask::empty().nonactivating_panel().value())
+        .map_err(|err| anyhow::anyhow!("cannot make the quick panel non-activating: {err:?}"))?;
+    Ok(())
 }
 
 /// The global-shortcut plugin; every press toggles the quick window.

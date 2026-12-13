@@ -32,6 +32,10 @@ pub fn run() -> anyhow::Result<()> {
             tray::show_main(app);
         }));
     }
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder.plugin(tauri_nspanel::init());
+    }
     builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(quick::plugin())
@@ -52,6 +56,8 @@ pub fn run() -> anyhow::Result<()> {
         .setup(move |app| {
             app.manage(state::AppState::open(&data_dir)?);
             quick::register_saved(app.handle());
+            #[cfg(target_os = "macos")]
+            quick::make_panel(app.handle())?;
             tray::build(app.handle())?;
             Ok(())
         })

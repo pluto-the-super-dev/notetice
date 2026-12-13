@@ -414,7 +414,7 @@ pub fn run() {
 
 > Snippet ilustratif. Kode sebenarnya mengikuti konvensi proyek: `run()` mengembalikan `anyhow::Result` (tanpa `expect`), pesan dalam bahasa Inggris.
 
-> Jika ingin perilaku persis seperti Spotlight di atas aplikasi fullscreen macOS, pertimbangkan plugin komunitas yang mengubah jendela menjadi `NSPanel`. Evaluasi setelah v1 berjalan.
+> Agar tampil di atas aplikasi fullscreen macOS, jendela `quick` diubah saat startup menjadi `NSPanel` non-activating (`tauri-nspanel`, hanya macOS): level `MainMenu`, collection behavior `CanJoinAllSpaces | FullScreenAuxiliary`. Tanpa itu macOS memunculkannya di desktop biasa terakhir, bukan di Space fullscreen. Tampil/sembunyi lewat `show_and_make_key()` / `hide()` di main thread. Platform lain tetap memakai jendela biasa.
 
 ---
 

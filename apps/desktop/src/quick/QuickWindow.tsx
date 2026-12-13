@@ -72,6 +72,12 @@ export function QuickWindow() {
   useEffect(() => {
     void refresh();
     const win = getCurrentWindow();
+    // A non-activating panel (macOS) may not report native focus; the page still gets a DOM focus event.
+    const onDomFocus = () => {
+      void refresh();
+      input.current?.focus();
+    };
+    window.addEventListener("focus", onDomFocus);
     const unlisten = [
       onNotesChanged(() => void refresh()),
       win.onFocusChanged(({ payload: focused }) => {
@@ -81,6 +87,7 @@ export function QuickWindow() {
       }),
     ];
     return () => {
+      window.removeEventListener("focus", onDomFocus);
       for (const u of unlisten) void u.then((fn) => fn());
     };
   }, [refresh]);
