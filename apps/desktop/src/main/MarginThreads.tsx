@@ -37,10 +37,12 @@ export function MarginThreads(props: { open: boolean; onOpen: () => void }) {
   useEffect(
     () =>
       editor.onSelectionChange(() => {
-        const node = window.getSelection()?.anchorNode;
-        const at = node instanceof Element ? node : node?.parentElement;
-        if (!at || !editor.domElement?.contains(at)) return;
-        const line = at.closest(".bn-block-content");
+        // Read the cursor from the editor's state: on a mouse click the DOM selection has not
+        // caught up yet when this fires, unlike with the arrow keys.
+        const blockId = editor.getTextCursorPosition().block.id;
+        const line = editor.domElement?.querySelector(
+          `.bn-block[data-id="${CSS.escape(blockId)}"] .bn-block-content`,
+        );
         const id = line?.querySelector("[data-bn-thread-id]")?.getAttribute("data-bn-thread-id");
         if ((id ?? null) !== selectedRef.current) comments.selectThread(id ?? undefined);
       }),
