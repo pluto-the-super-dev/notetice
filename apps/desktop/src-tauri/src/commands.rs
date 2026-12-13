@@ -13,6 +13,7 @@ use tauri::ipc::{InvokeBody, Request, Response};
 use tauri::{AppHandle, Emitter, State, Window};
 use uuid::Uuid;
 
+use crate::quick;
 use crate::state::AppState;
 
 /// Header carrying the document ID for binary `apply_local_update` requests.
@@ -377,9 +378,17 @@ pub async fn get_settings(state: State<'_, AppState>) -> CmdResult<BTreeMap<Stri
 }
 
 #[tauri::command]
-pub async fn set_setting(state: State<'_, AppState>, key: String, value: String) -> CmdResult<()> {
+pub async fn set_setting(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    key: String,
+    value: String,
+) -> CmdResult<()> {
     if READ_ONLY_SETTINGS.contains(&key.as_str()) {
         return Err(CommandError::from(format!("setting {key} is read-only")));
+    }
+    if key == quick::SHORTCUT_KEY {
+        quick::change_shortcut(&app, &value)?;
     }
     Ok(state.store().set_setting(&key, &value)?)
 }

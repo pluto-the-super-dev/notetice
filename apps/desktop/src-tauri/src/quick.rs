@@ -1,0 +1,147 @@
+//! The quick window: an always-on-top window toggled by a global shortcut (DESIGN.md section 6).
+
+use anyhow::{Context, bail};
+use notetice_core::Store;
+use tauri::{AppHandle, Manager, Runtime, Window, WindowEvent};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
+
+use crate::state::AppState;
+
+/// Window label of the quick window (see `tauri.conf.json`).
+pub const LABEL: &str = "quick";
+/// Setting holding the shortcut that toggles the quick window.
+pub const SHORTCUT_KEY: &str = "quick.shortcut";
+/// Setting that hides the quick window when it loses focus (`"true"` / `"false"`).
+pub const HIDE_ON_BLUR_KEY: &str = "quick.hide_on_blur";
+/// Shortcut used until the user picks another.
+pub const DEFAULT_SHORTCUT: &str = "Alt+Shift+N";
+
+/// Parses an accelerator such as `Alt+Shift+N`. A shortcut without a modifier is rejected: it
+/// would swallow ordinary typing system-wide.
+///
+/// # Errors
+/// Fails if the text is not a valid accelerator or has no modifier key.
+pub fn parse_shortcut(text: &str) -> anyhow::Result<Shortcut> {
+    let shortcut: Shortcut = text
+        .parse()
+        .with_context(|| format!("\"{text}\" is not a valid shortcut"))?;
+    if shortcut.mods.is_empty() {
+        bail!("a shortcut needs at least one modifier key (Ctrl, Alt, Shift or Cmd)");
+    }
+    Ok(shortcut)
+}
+
+/// The shortcut saved in settings, or the default when none is saved.
+fn saved_shortcut(store: &Store) -> anyhow::Result<String> {
+    Ok(store
+        .get_setting(SHORTCUT_KEY)?
+        .unwrap_or_else(|| DEFAULT_SHORTCUT.to_owned()))
+}
+
+/// Shows the quick window and focuses it, or hides it when it is already visible.
+pub fn toggle<R: Runtime>(app: &AppHandle<R>) {
+    let Some(window) = app.get_webview_window(LABEL) else {
+        tracing::warn!("quick window is missing");
+        return;
+    };
+    let visible = window.is_visible().unwrap_or(false);
+    let result = if visible {
+        window.hide()
+    } else {
+        window.show().and_then(|()| window.set_focus())
+    };
+    if let Err(err) = result {
+        tracing::warn!(error = %err, "failed to toggle the quick window");
+    }
+}
+
+/// The global-shortcut plugin; every press toggles the quick window.
+pub fn plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
+    tauri_plugin_global_shortcut::Builder::new()
+        .with_handler(|app, _shortcut, event| {
+            if event.state() == ShortcutState::Pressed {
+                toggle(app);
+            }
+        })
+        .build()
+}
+
+/// Registers the saved (or default) shortcut at startup. A shortcut that cannot be registered
+/// (taken by another app, or hand-edited into nonsense) is logged, not fatal: the app still works.
+pub fn register_saved<R: Runtime>(app: &AppHandle<R>) {
+    let result = (|| {
+        let text = saved_shortcut(&app.state::<AppState>().store())?;
+        let shortcut = parse_shortcut(&text)?;
+        app.global_shortcut().register(shortcut)?;
+        anyhow::Ok(text)
+    })();
+    match result {
+        Ok(text) => tracing::info!(shortcut = %text, "quick window shortcut registered"),
+        Err(err) => tracing::warn!(error = %err, "cannot register the quick window shortcut"),
+    }
+}
+
+/// Switches the global shortcut to `new`. The old one stays active if `new` is invalid or taken.
+///
+/// # Errors
+/// Fails if `new` is invalid, has no modifier, or cannot be registered.
+pub fn change_shortcut<R: Runtime>(app: &AppHandle<R>, new: &str) -> anyhow::Result<()> {
+    let new = parse_shortcut(new)?;
+    let old = parse_shortcut(&saved_shortcut(&app.state::<AppState>().store())?).ok();
+    if old == Some(new) {
+        return Ok(());
+    }
+    app.global_shortcut()
+        .register(new)
+        .context("the shortcut is already in use by another app")?;
+    if let Some(old) = old
+        && let Err(err) = app.global_shortcut().unregister(old)
+    {
+        tracing::warn!(error = %err, "failed to release the previous shortcut");
+    }
+    Ok(())
+}
+
+/// Hides the quick window when it loses focus, if the user turned that on.
+pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
+    if window.label() != LABEL || !matches!(event, WindowEvent::Focused(false)) {
+        return;
+    }
+    let hide = window
+        .state::<AppState>()
+        .store()
+        .get_setting(HIDE_ON_BLUR_KEY)
+        .ok()
+        .flatten()
+        .is_some_and(|v| v == "true");
+    if hide && let Err(err) = window.hide() {
+        tracing::warn!(error = %err, "failed to hide the quick window");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_shortcut_is_valid() {
+        assert!(parse_shortcut(DEFAULT_SHORTCUT).is_ok());
+    }
+
+    #[test]
+    fn rejects_bare_keys_and_garbage() {
+        assert!(parse_shortcut("N").is_err());
+        assert!(parse_shortcut("Alt+Shift").is_err());
+        assert!(parse_shortcut("").is_err());
+        assert!(parse_shortcut("Alt+NotAKey").is_err());
+    }
+
+    #[test]
+    fn accepts_other_modifier_spellings() {
+        assert_eq!(
+            parse_shortcut("alt+shift+n").unwrap(),
+            parse_shortcut("Alt+Shift+N").unwrap()
+        );
+        assert!(parse_shortcut("CmdOrCtrl+Shift+Space").is_ok());
+    }
+}
