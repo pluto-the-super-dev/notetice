@@ -116,3 +116,21 @@ export function parseTabs(raw: string | undefined): TabsState {
     return initialTabs();
   }
 }
+
+/** Setting that holds the open tabs of one workspace. */
+export function tabsSettingKey(workspaceId: Uuid): string {
+  return `ui.tabs.${workspaceId}`;
+}
+
+/**
+ * The saved tabs of a workspace. Before workspaces could be switched there was one global list
+ * (`ui.tabs`); the first workspace inherits it until it has tabs of its own.
+ */
+export function loadTabs(
+  settings: Readonly<Record<string, string>>,
+  workspaceId: Uuid,
+  firstWorkspaceId: Uuid | undefined,
+): TabsState {
+  const legacy = firstWorkspaceId === workspaceId ? settings["ui.tabs"] : undefined;
+  return parseTabs(settings[tabsSettingKey(workspaceId)] ?? legacy);
+}

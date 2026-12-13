@@ -4,6 +4,7 @@ import {
   closeTab,
   cycleTab,
   dropNote,
+  loadTabs,
   openInActive,
   openInNew,
   parseTabs,
@@ -63,5 +64,22 @@ describe("tabs", () => {
       expect(parsed.activeId).toBe(parsed.tabs[0]?.id);
     }
     expect(parseTabs('{"tabs":[{"id":"x","noteId":"n"}],"activeId":"nope"}').activeId).toBe("x");
+  });
+});
+
+describe("loadTabs", () => {
+  const saved = serializeTabs({ tabs: [{ id: "t", noteId: "n" }], activeId: "t" });
+  const other = serializeTabs({ tabs: [{ id: "u", noteId: null }], activeId: "u" });
+
+  it("keeps tabs per workspace", () => {
+    const settings = { "ui.tabs.a": saved, "ui.tabs.b": other };
+    expect(loadTabs(settings, "a", "a").tabs[0]?.id).toBe("t");
+    expect(loadTabs(settings, "b", "a").tabs[0]?.id).toBe("u");
+  });
+
+  it("gives the old global list to the first workspace only", () => {
+    const settings = { "ui.tabs": saved };
+    expect(loadTabs(settings, "a", "a").tabs[0]?.id).toBe("t");
+    expect(loadTabs(settings, "b", "a").tabs[0]?.noteId).toBeNull();
   });
 });

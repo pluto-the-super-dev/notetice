@@ -59,12 +59,13 @@ import {
   cycleTab,
   dropNote,
   initialTabs,
+  loadTabs,
   openInActive,
   openInNew,
-  parseTabs,
   pruneTabs,
   serializeTabs,
   type TabsState,
+  tabsSettingKey,
 } from "../lib/tabs";
 import { buildTree, effectiveFolder, folderPath, isWithin, type Move } from "../lib/tree";
 import { membersResolver } from "../lib/users";
@@ -79,7 +80,6 @@ const SAVE_UI_DELAY_MS = 300;
 const TOAST_MS = 5000;
 const WORKSPACE_SETTING = "ui.workspace";
 const SIDEBAR_SETTING = "ui.sidebar_collapsed";
-const TABS_SETTING = "ui.tabs";
 const EXPANDED_SETTING = "ui.expanded_folders";
 const SECTIONS_SETTING = "ui.collapsed_sections";
 
@@ -207,7 +207,7 @@ function WorkspaceWindow(props: {
 }) {
   const me = props.profile.userId;
   const workspace = props.workspace;
-  const tabsSetting = `${TABS_SETTING}.${workspace.id}`;
+  const tabsSetting = tabsSettingKey(workspace.id);
   const [notes, setNotes] = useState<NoteMeta[]>([]);
   const [trash, setTrash] = useState<NoteMeta[]>([]);
   const [folders, setFolders] = useState<Folder[]>([]);
@@ -258,15 +258,13 @@ function WorkspaceWindow(props: {
     getSettings()
       .then((s) => {
         setSidebarCollapsed(s[SIDEBAR_SETTING] === "true");
-        // Tabs were one global list before workspaces could be switched; the first one inherits it.
-        const legacy = props.workspaces[0]?.id === workspace.id ? s[TABS_SETTING] : undefined;
-        setTabs(parseTabs(s[tabsSetting] ?? legacy));
+        setTabs(loadTabs(s, workspace.id, props.workspaces[0]?.id));
         setExpanded(new Set(parseIdList(s[EXPANDED_SETTING])));
         setCollapsedSections(new Set(parseIdList(s[SECTIONS_SETTING]) as SectionId[]));
       })
       .catch(fail)
       .finally(() => setSettingsLoaded(true));
-  }, [fail, tabsSetting, workspace.id, props.workspaces]);
+  }, [fail, workspace.id, props.workspaces]);
   useSavedSetting(tabsSetting, serializeTabs(tabs), settingsLoaded, fail);
   useSavedSetting(EXPANDED_SETTING, JSON.stringify([...expanded]), settingsLoaded, fail);
   useSavedSetting(SECTIONS_SETTING, JSON.stringify([...collapsedSections]), settingsLoaded, fail);

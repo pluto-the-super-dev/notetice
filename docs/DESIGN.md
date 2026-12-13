@@ -182,6 +182,8 @@ Y.Map "threads" → thread_id → Y.Map { id, createdAt, updatedAt, resolved, re
 
 Komentar inline ditandai *mark* di teks; komentar halaman punya `metadata: { kind: "page" }` dan tanpa mark. Frontend menulis lewat `NoteThreadStore` sendiri (bukan `YjsThreadStore` bawaan) agar ID-nya UUIDv7 dan **hapus selalu soft delete** (`deletedAt`, body dikosongkan; thread yang dihapus tetap ada, ditandai `deletedAt` dan `resolved`). Reaksi dinonaktifkan karena menghapus reaksi berarti menghapus entri map. Layout ini milik BlockNote; perubahan versi BlockNote harus dicek dengan fixture `tests/fixtures/blocknote-comments.bin` (`apps/desktop/scripts/make-comments-fixture.mjs`).
 
+**Tampilan komentar (Fase 1.7).** Komentar inline tampil sebagai kartu di margin kanan, sejajar dengan teks yang dikomentari (kartu yang bertabrakan didorong ke bawah), bukan popover BlockNote. Lembar catatan menyisakan kolom itu dan menyempit mengikuti jendela, jadi tidak ada scroll horizontal. Tombol di toolbar menyembunyikan/menampilkan kolom (disimpan di `localStorage`, hanya UI). Klik teks berkomentar, atau menaruh kursor di baris (blok) yang memuatnya, mengaktifkan kartunya; komentar halaman tetap di bawah judul.
+
 **Inbox** berisi komentar orang lain (bukan pengguna lokal) yang menyangkut pengguna, seperti Notion: komentar di thread yang pernah ia tulis, dan thread baru di catatan yang ia buat. Komentar yang dihapus dan catatan di Sampah tidak ditampilkan. Status dibaca disimpan **lokal saja** (`inbox_reads`, tidak tersinkron antar perangkat milik sendiri — batasan yang diketahui). Membalas sebuah thread menandai komentar sebelumnya di thread itu sebagai sudah dibaca. Sebelum Fase 3 belum ada komentar dari orang lain, jadi Inbox kosong dalam pemakaian nyata.
 
 `order` adalah kunci *fractional index* (string digit base-62, dibandingkan sebagai string) untuk urutan manual di antara saudara (catatan dalam satu folder, atau folder dalam satu induk). Memindahkan item hanya menulis `order` item itu sendiri, sehingga pemindahan serentak dari dua perangkat tetap bergabung bersih; kunci yang kebetulan sama diurutkan berdasarkan ID. Kunci ini opsional: entri tanpa `order` (data lama) diurutkan setelah yang punya kunci — catatan menurut `created_at`, folder menurut nama — dan baru diberi kunci saat saudaranya dipindah. Penambahan kunci ini tidak mengubah format file `.ntc` (isinya tetap update Yjs), jadi versi format tidak naik.
@@ -665,6 +667,7 @@ Catatan Fase 1: UI menampilkan satu workspace ("Personal", dibuat otomatis); fol
 - [x] Hapus permanen dari Sampah (per catatan dan "Empty trash"), tombstone tetap
 - [x] Halaman Profile (nama, user ID, anggota workspace, label Owner); role ditunda ke Fase 3
 - [x] Buat workspace baru dan pindah workspace; workspace terakhir dan tab diingat per workspace
+- [x] Komentar inline sebagai kartu di margin (tampil/sembunyi, sorot saat kursor di barisnya)
 
 ### Fase 2 — Jendela cepat
 - [ ] Jendela `quick` + pintasan global yang bisa diubah
