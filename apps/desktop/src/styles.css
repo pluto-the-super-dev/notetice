@@ -1699,8 +1699,10 @@ kbd {
 }
 
 /* Tooltips on the margin comment cards (resolve, more) are portaled to <body>, outside
-   BlockNote's themed container, so they came out as white text on Mantine's light default. */
-[data-portal]:not(.bn-mantine) .mantine-Tooltip-tooltip {
+   BlockNote's themed container, so they came out as white text on Mantine's light default.
+   `html body` outranks Mantine's own rule but not BlockNote's `.bn-mantine` one, so the
+   toolbar tooltips inside BlockNote's root keep their own look. */
+html body .mantine-Tooltip-tooltip {
   background: var(--text);
   color: var(--stock);
   border-radius: var(--radius);
