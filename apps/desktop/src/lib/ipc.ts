@@ -44,6 +44,7 @@ export interface Profile {
 export interface Member {
   id: Uuid;
   name: string;
+  isOwner: boolean;
 }
 
 export interface Folder {

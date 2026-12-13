@@ -101,6 +101,8 @@ pub struct Member {
     pub id: Uuid,
     /// Display name.
     pub name: String,
+    /// Created the workspace. Roles proper wait for sync (Phase 3).
+    pub is_owner: bool,
 }
 
 /// A workspace row.
@@ -355,6 +357,7 @@ pub(crate) fn create_workspace(
     conn: &Connection,
     client_id: ClientID,
     name: &str,
+    created_by: Uuid,
 ) -> Result<Workspace> {
     let id = new_id();
     let now = now_ms();
@@ -367,6 +370,8 @@ pub(crate) fn create_workspace(
     {
         let mut txn = meta.doc.transact_mut();
         meta.workspace.insert(&mut txn, "name", name);
+        meta.workspace
+            .insert(&mut txn, "created_by", created_by.to_string());
     }
     docs::write_doc(
         conn,
@@ -826,6 +831,7 @@ pub(crate) fn members(meta: &MetaDoc) -> Vec<Member> {
             Some(Member {
                 id,
                 name: get_str(&m, &txn, "name").unwrap_or_default(),
+                is_owner: false,
             })
         })
         .collect();
@@ -836,6 +842,12 @@ pub(crate) fn members(meta: &MetaDoc) -> Vec<Member> {
             .then(a.id.cmp(&b.id))
     });
     members
+}
+
+/// Who created the workspace. Workspaces from before this was recorded were all made by the
+/// only user of the installation, so the caller falls back to the local user.
+pub(crate) fn owner(meta: &MetaDoc) -> Option<Uuid> {
+    get_id(&meta.workspace, &meta.doc.transact(), "created_by")
 }
 
 #[cfg(test)]

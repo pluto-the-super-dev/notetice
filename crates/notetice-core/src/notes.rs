@@ -74,7 +74,7 @@ impl Store {
         let member = self.profile()?.name;
         let user_id = self.user_id();
         let tx = self.conn.transaction()?;
-        let ws = meta::create_workspace(&tx, client_id, name)?;
+        let ws = meta::create_workspace(&tx, client_id, name, user_id)?;
         if let Some(member) = member {
             meta::mutate(&tx, client_id, ws.id, |txn, m| {
                 meta::set_member(txn, m, user_id, &member, now_ms());

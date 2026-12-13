@@ -704,6 +704,7 @@ function WorkspaceWindow(props: {
           pinned={pinned}
           inbox={inboxItems}
           members={memberNames}
+          memberList={members}
           me={me}
           userName={props.profile.name}
           onOpenInbox={openInboxItem}

@@ -76,7 +76,12 @@ impl Store {
     /// Fails if the workspace does not exist.
     pub fn list_members(&self, workspace_id: Uuid) -> Result<Vec<Member>> {
         let m = meta::load(&self.conn, self.client_id(), workspace_id)?;
-        Ok(meta::members(&m))
+        let owner = meta::owner(&m).unwrap_or_else(|| self.user_id());
+        let mut members = meta::members(&m);
+        for member in &mut members {
+            member.is_owner = member.id == owner;
+        }
+        Ok(members)
     }
 }
 
@@ -99,7 +104,8 @@ mod tests {
             members,
             vec![Member {
                 id: store.user_id(),
-                name: "Ari".to_owned()
+                name: "Ari".to_owned(),
+                is_owner: true,
             }]
         );
 

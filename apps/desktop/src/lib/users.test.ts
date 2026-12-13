@@ -16,7 +16,7 @@ describe("users", () => {
   });
 
   it("resolves members and unknown people", async () => {
-    const resolve = membersResolver(() => ({ members: [{ id: "a", name: "Ari" }] }));
+    const resolve = membersResolver(() => ({ members: [{ id: "a", name: "Ari", isOwner: true }] }));
     const users = await resolve(["a", "x"]);
     expect(users.map((u) => u.username)).toEqual(["Ari", "Someone"]);
     const members = new Map([["a", "Ari"]]);

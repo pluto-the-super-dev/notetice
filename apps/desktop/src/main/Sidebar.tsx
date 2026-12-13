@@ -19,7 +19,7 @@ import {
   useState,
 } from "react";
 import { displayTitle, formatNoteDate } from "../lib/format";
-import type { Folder } from "../lib/ipc";
+import type { Folder, Member } from "../lib/ipc";
 import { type InboxItem, type NoteMeta, type SearchHit, splitSnippet, type Uuid } from "../lib/ipc";
 import type { TreeNode } from "../lib/tree";
 import { ContextMenu, type MenuEntry } from "./ContextMenu";
@@ -42,6 +42,7 @@ interface SidebarProps {
   /** Comments from other people that concern the user. */
   inbox: InboxItem[];
   members: ReadonlyMap<Uuid, string>;
+  memberList: Member[];
   me: Uuid;
   /** The user's own display name, shown on the workspace row. */
   userName: string;
@@ -80,9 +81,9 @@ export function Sidebar(props: SidebarProps) {
   const { query, onQuery, searchRef, actions, collapsedSections, onSection } = props;
   const [adding, setAdding] = useState<AddingFolder | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
-  const [trashAnchor, setTrashAnchor] = useState<DOMRect | null>(null);
+  const [panel, setPanel] = useState<{ kind: "trash" | "profile"; anchor: DOMRect } | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
-  const closeTrash = useCallback(() => setTrashAnchor(null), []);
+  const closePanel = useCallback(() => setPanel(null), []);
   const resultsRef = useRef<HTMLUListElement>(null);
   const inboxRef = useRef<HTMLElement>(null);
   const searching = query.trim() !== "";
@@ -359,11 +360,24 @@ export function Sidebar(props: SidebarProps) {
         <button
           type="button"
           className="nav-item"
-          aria-expanded={trashAnchor !== null}
+          aria-expanded={panel?.kind === "profile"}
           aria-haspopup="dialog"
           onClick={(e) => {
-            const rect = e.currentTarget.getBoundingClientRect();
-            setTrashAnchor((a) => (a ? null : rect));
+            const anchor = e.currentTarget.getBoundingClientRect();
+            setPanel((p) => (p?.kind === "profile" ? null : { kind: "profile", anchor }));
+          }}
+        >
+          <UserRound size={16} aria-hidden="true" />
+          <span className="nav-label">Profile</span>
+        </button>
+        <button
+          type="button"
+          className="nav-item"
+          aria-expanded={panel?.kind === "trash"}
+          aria-haspopup="dialog"
+          onClick={(e) => {
+            const anchor = e.currentTarget.getBoundingClientRect();
+            setPanel((p) => (p?.kind === "trash" ? null : { kind: "trash", anchor }));
           }}
         >
           <Trash2 size={16} aria-hidden="true" />
@@ -374,16 +388,29 @@ export function Sidebar(props: SidebarProps) {
           <FileDown size={16} aria-hidden="true" />
           <span className="nav-label">Export all as Markdown</span>
         </button>
-        {trashAnchor && (
+        {panel?.kind === "profile" && (
+          <ProfilePanel
+            anchor={panel.anchor}
+            me={props.me}
+            userName={props.userName}
+            members={props.memberList}
+            onRename={() => {
+              closePanel();
+              props.onRename();
+            }}
+            onClose={closePanel}
+          />
+        )}
+        {panel?.kind === "trash" && (
           <TrashPanel
-            anchor={trashAnchor}
+            anchor={panel.anchor}
             notes={props.trash}
             activeNoteId={props.activeNoteId}
             onOpen={(id, inNewTab) => actions.open(id, inNewTab)}
             onRestore={props.onRestore}
             onPurge={props.onPurge}
             onEmptyTrash={props.onEmptyTrash}
-            onClose={closeTrash}
+            onClose={closePanel}
           />
         )}
       </div>
@@ -397,6 +424,93 @@ export function Sidebar(props: SidebarProps) {
         />
       )}
     </aside>
+  );
+}
+
+/** Closes a popover panel on an outside click, and returns focus where it came from. */
+function useDismiss(ref: RefObject<HTMLElement | null>, onClose: () => void) {
+  useEffect(() => {
+    const returnTo = document.activeElement as HTMLElement | null;
+    ref.current?.querySelector<HTMLElement>("button")?.focus();
+    const onPointer = (e: PointerEvent) => {
+      const target = e.target as Element;
+      // The Trash button toggles the panel itself.
+      if (!ref.current?.contains(target) && !target.closest?.("[aria-haspopup='dialog']")) {
+        onClose();
+      }
+    };
+    window.addEventListener("pointerdown", onPointer, true);
+    return () => {
+      window.removeEventListener("pointerdown", onPointer, true);
+      const lost = document.activeElement === document.body || document.activeElement === null;
+      if (lost && returnTo?.isConnected) returnTo.focus();
+    };
+  }, [ref, onClose]);
+}
+
+/** Who you are and who shares this workspace, above the Profile button. */
+function ProfilePanel(props: {
+  anchor: DOMRect;
+  me: Uuid;
+  userName: string;
+  members: Member[];
+  onRename: () => void;
+  onClose: () => void;
+}) {
+  const { onClose } = props;
+  const ref = useRef<HTMLDivElement>(null);
+  const [copied, setCopied] = useState(false);
+  useDismiss(ref, onClose);
+
+  return (
+    <div
+      ref={ref}
+      className="trash-panel"
+      style={{ left: props.anchor.left, bottom: window.innerHeight - props.anchor.top + 8 }}
+      role="dialog"
+      aria-label="Profile"
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          onClose();
+        }
+      }}
+    >
+      <div className="trash-panel-head">
+        <h2 className="trash-panel-title">{props.userName}</h2>
+        <span className="trash-panel-note">Your name on notes and comments.</span>
+        <button type="button" className="button trash-empty" onClick={props.onRename}>
+          Change name
+        </button>
+      </div>
+      <div className="profile-id">
+        <span className="trash-panel-note">User ID</span>
+        <code>{props.me}</code>
+        <button
+          type="button"
+          className="button"
+          onClick={() => {
+            void navigator.clipboard.writeText(props.me).then(() => setCopied(true));
+          }}
+        >
+          {copied ? "Copied" : "Copy"}
+        </button>
+      </div>
+      <div className="trash-panel-head">
+        <h3 className="trash-panel-title">People in this workspace</h3>
+      </div>
+      <ul className="trash-list">
+        {props.members.map((m) => (
+          <li key={m.id} className="trash-row">
+            <span className="trash-title">
+              {m.name}
+              {m.id === props.me ? " (you)" : ""}
+            </span>
+            {m.isOwner && <span className="trash-date">Owner</span>}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -414,23 +528,7 @@ function TrashPanel(props: {
   const { onClose } = props;
   const ref = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    const returnTo = document.activeElement as HTMLElement | null;
-    ref.current?.querySelector<HTMLElement>("button")?.focus();
-    const onPointer = (e: PointerEvent) => {
-      const target = e.target as Element;
-      // The Trash button toggles the panel itself.
-      if (!ref.current?.contains(target) && !target.closest?.("[aria-haspopup='dialog']")) {
-        onClose();
-      }
-    };
-    window.addEventListener("pointerdown", onPointer, true);
-    return () => {
-      window.removeEventListener("pointerdown", onPointer, true);
-      const lost = document.activeElement === document.body || document.activeElement === null;
-      if (lost && returnTo?.isConnected) returnTo.focus();
-    };
-  }, [onClose]);
+  useDismiss(ref, onClose);
 
   return (
     <div
