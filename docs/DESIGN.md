@@ -336,12 +336,13 @@ CREATE TABLE devices (
 ### 6.1 Perilaku
 
 - Dipanggil/disembunyikan dengan pintasan global. Default: `Option+Shift+N` (macOS) / `Alt+Shift+N` (Windows). Bisa diubah di pengaturan.
-- Selalu di atas jendela lain, tanpa title bar, tidak muncul di Dock/taskbar.
-- **Bagian atas:** tampilan yang dipilih pengguna — catatan yang di-pin (satu catatan atau daftar pin), termasuk checklist yang bisa dicentang langsung.
-- **Bagian bawah:** kolom input catatan cepat dengan **halaman tujuan** yang dipilih langsung (pencarian halaman; default: halaman terakhir yang dipakai). `Enter` menambahkan teks sebagai blok baru di akhir halaman itu, `Shift+Enter` baris baru. Tidak ada tempat singgah: catatan langsung masuk ke halaman yang dimaksud, jadi tidak perlu dipilah lagi. *(Diubah 2026-11-21; sebelumnya disimpan ke Inbox.)*
-- `Esc` menyembunyikan jendela. Opsi pengaturan: sembunyikan saat kehilangan fokus.
-- Posisi dan ukuran terakhir diingat.
-- Ikon tray/menu bar: buka jendela utama, tampilkan jendela cepat, keluar.
+- Selalu di atas jendela lain, tanpa title bar (strip tab di atas menjadi area seret), tidak muncul sebagai entri tambahan di Dock/taskbar. Jendela tidak transparan, sehingga `macOSPrivateApi` tidak dibutuhkan. *(Diubah Fase 2.)*
+- **Bagian atas:** catatan yang di-pin sebagai tab (urut menurut waktu dibuat); catatan terpilih tampil di editor BlockNote ramping (tanpa judul, komentar, menu samping, dan menu `/`), sehingga checklist bisa dicentang langsung dan teks bisa disunting. Pin terakhir yang dipilih diingat (`quick.pin`).
+- **Bagian bawah:** kolom input catatan cepat dengan **halaman tujuan** yang dipilih langsung (pencarian halaman; default: halaman terakhir yang dipakai). `Enter` menambahkan teks di akhir halaman itu, satu blok paragraf per baris (teks polos, tanpa Markdown; bila halaman diakhiri paragraf kosong, baris pertama mengisinya), `Shift+Enter` baris baru. Tidak ada tempat singgah: catatan langsung masuk ke halaman yang dimaksud, jadi tidak perlu dipilah lagi. *(Diubah 2026-11-21; sebelumnya disimpan ke Inbox.)*
+- `Esc` menutup daftar halaman bila terbuka, selain itu menyembunyikan jendela. Opsi pengaturan: sembunyikan saat kehilangan fokus (`quick.hide_on_blur`).
+- Posisi dan ukuran terakhir diingat (`tauri-plugin-window-state`, hanya jendela cepat; visibilitas tidak dipulihkan, jadi selalu mulai tersembunyi).
+- Pintasan (`quick.shortcut`, default `Alt+Shift+N`) dan opsi sembunyikan-saat-blur diubah di panel **Settings** pada sidebar. Pintasan direkam dari tombol yang ditekan; tanpa tombol pengubah ditolak, dan pintasan yang tidak valid atau sudah dipakai aplikasi lain menampilkan galat sambil mempertahankan pintasan lama.
+- Ikon tray/menu bar: buka jendela utama, tampilkan jendela cepat, keluar. Menutup jendela utama hanya menyembunyikannya agar pintasan tetap berfungsi; keluar lewat tray atau ⌘Q. Klik ikon Dock atau meluncurkan aplikasi lagi menampilkan jendela utama (single-instance hanya di build rilis, agar dua instance dengan `NOTETICE_DATA_DIR` berbeda bisa jalan berdampingan saat dev).
 
 ### 6.2 Konfigurasi Tauri (`tauri.conf.json`, potongan)
 
@@ -353,11 +354,10 @@ CREATE TABLE devices (
       { "label": "main", "url": "/", "width": 1100, "height": 750 },
       {
         "label": "quick",
-        "url": "/quick",
+        "url": "/",
         "width": 420,
         "height": 480,
         "decorations": false,
-        "transparent": true,
         "alwaysOnTop": true,
         "skipTaskbar": true,
         "visible": false,
@@ -370,9 +370,9 @@ CREATE TABLE devices (
 }
 ```
 
-> `macOSPrivateApi` juga membutuhkan feature Cargo `macos-private-api` pada crate `tauri`.
+> Satu bundel frontend melayani kedua jendela; `src/main.tsx` memilih `QuickWindow` bila label jendela adalah `quick`, sehingga `url` tetap `/`.
 >
-> `macOSPrivateApi` diperlukan untuk jendela transparan di macOS, tetapi tidak diizinkan di Mac App Store. Untuk v1 distribusi langsung (DMG ber-notarisasi) sehingga aman dipakai.
+> Versi awal dokumen ini memakai jendela transparan (`macOSPrivateApi`). Itu dibatalkan di Fase 2: tidak dibutuhkan dan tidak diizinkan di Mac App Store.
 
 ### 6.3 Pintasan global (Rust)
 
@@ -601,7 +601,7 @@ Ikon kecil di sidebar dan jendela cepat: *Tersinkron*, *Menyinkron…*, *Menungg
 | `get_note(note_id)` | Metadata satu catatan |
 | `create_note(workspace_id, folder_id?, in_inbox?)` | Mengembalikan metadata catatan baru (ID-nya = ID dokumen isi) |
 | `load_doc(doc_id)` | State biner dokumen |
-| `apply_local_update(doc_id, update)` | Menerapkan update dari editor |
+| `apply_local_update(doc_id, update)` | Menerapkan update dari editor. Body biner; header `notetice-doc-id` dan `notetice-origin` (ID instance editor pengirim). Setelah berhasil, update disiarkan lewat event `doc-remote-update` |
 | `update_note_meta(note_id, patch)` | Judul, pin, folder (`inInbox` masih diterima tapi tidak dipakai UI) |
 | `move_note(note_id, folder_id?, position)` | Pindah ke folder dan/atau ubah urutan; `position`: `{kind: first\|last}` atau `{kind: after, id}` |
 | `duplicate_note(note_id, folder_id?)` | Salin judul + isi ke catatan baru (ID baru, judul "… (copy)") |
@@ -618,13 +618,13 @@ Ikon kecil di sidebar dan jendela cepat: *Tersinkron*, *Menyinkron…*, *Menungg
 | `app_info()` | Versi, data dir, device_id |
 | `sync_now(workspace_id)` | Paksa siklus sinkron |
 | `sync_status(workspace_id)` | Status + daftar perangkat |
-| `get_settings()` / `set_setting(key, value)` | Termasuk pintasan keyboard |
+| `get_settings()` / `set_setting(key, value)` | Kunci `quick.shortcut`, `quick.hide_on_blur`, `quick.target` (halaman tujuan terakhir), `quick.pin` (pin terakhir). Mengubah `quick.shortcut` mendaftarkan ulang pintasan global; bila tidak valid, tanpa tombol pengubah, atau sudah dipakai aplikasi lain, perintah gagal dan pintasan lama tetap aktif |
 
 **Events (Rust → frontend)**
 
 | Event | Payload |
 |---|---|
-| `doc-remote-update` | `{ doc_id, update }` |
+| `doc-remote-update` | `{ docId, update, origin }`. Dikirim ke semua jendela; `NoteSync` mengabaikan event yang `origin`-nya instance-nya sendiri. Dipakai antar jendela (utama ↔ cepat) dan, mulai Fase 3, dari perangkat lain |
 | `notes-changed` | `{ workspace_id }` |
 | `sync-status` | `{ workspace_id, state, detail? }` |
 | `menu` | ID item menu aplikasi: `new-note`, `new-tab`, `close-tab` (⌘N / ⌘T / ⌘W; ⌘W menutup tab, bukan jendela) |
