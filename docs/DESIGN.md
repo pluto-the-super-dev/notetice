@@ -609,6 +609,7 @@ Ikon kecil di sidebar dan jendela cepat: *Tersinkron*, *Menyinkron…*, *Menungg
 | `move_folder(workspace_id, folder_id, parent_id?, position)` | Pindah ke induk lain dan/atau ubah urutan; ditolak bila tujuannya folder itu sendiri atau subfoldernya |
 | `get_profile()` / `set_profile(name)` | Pengguna lokal (`userId`, `name`); `set_profile` juga mencatat nama di `members` setiap workspace |
 | `list_members(workspace_id)` | Anggota workspace (untuk nama penulis komentar); `isOwner` menandai pembuat workspace (`created_by` di map `workspace`; bila kosong dianggap pengguna lokal). Role yang membatasi akses ditunda ke Fase 3 |
+| `list_workspaces()` / `create_workspace(name)` | UI: nama workspace di sidebar membuka daftar + "New workspace…"; workspace terakhir disimpan di setting `ui.workspace`, tab di `ui.tabs.<workspace_id>` |
 | `list_inbox(workspace_id)` / `mark_inbox_read(items)` | Inbox komentar; `items`: `[{noteId, commentId}]` |
 | `search(workspace_id, query, limit?)` | FTS5; input bebas diubah jadi query prefix aman, judul berbobot lebih tinggi, snippet dari isi |
 | `write_export_files(dir, files)` | Menulis hasil ekspor Markdown (path disanitasi, tulis atomik); konversi Markdown dilakukan di frontend dengan BlockNote |
@@ -663,7 +664,7 @@ Catatan Fase 1: UI menampilkan satu workspace ("Personal", dibuat otomatis); fol
 ### Fase 1.7 — Menutup celah Fase 1
 - [x] Hapus permanen dari Sampah (per catatan dan "Empty trash"), tombstone tetap
 - [x] Halaman Profile (nama, user ID, anggota workspace, label Owner); role ditunda ke Fase 3
-- [ ] Buat workspace baru dan pindah workspace; workspace terakhir dan tab diingat per workspace
+- [x] Buat workspace baru dan pindah workspace; workspace terakhir dan tab diingat per workspace
 
 ### Fase 2 — Jendela cepat
 - [ ] Jendela `quick` + pintasan global yang bisa diubah

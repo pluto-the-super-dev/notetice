@@ -1,9 +1,11 @@
 import {
+  Check,
   ChevronRight,
   FileDown,
   FilePlus,
   FileText,
   FolderPlus,
+  Plus,
   RotateCcw,
   Search,
   Trash2,
@@ -19,7 +21,7 @@ import {
   useState,
 } from "react";
 import { displayTitle, formatNoteDate } from "../lib/format";
-import type { Folder, Member } from "../lib/ipc";
+import type { Folder, Member, Workspace } from "../lib/ipc";
 import { type InboxItem, type NoteMeta, type SearchHit, splitSnippet, type Uuid } from "../lib/ipc";
 import type { TreeNode } from "../lib/tree";
 import { ContextMenu, type MenuEntry } from "./ContextMenu";
@@ -32,6 +34,10 @@ export type SectionId = "pinned" | "inbox" | "folders";
 
 interface SidebarProps {
   workspaceName: string;
+  workspaces: Workspace[];
+  workspaceId: Uuid;
+  onSwitchWorkspace: (id: Uuid) => void;
+  onNewWorkspace: () => void;
   query: string;
   onQuery: (query: string) => void;
   hits: SearchHit[] | null;
@@ -184,20 +190,31 @@ export function Sidebar(props: SidebarProps) {
       <button
         type="button"
         className="brand"
-        title={`Signed in as ${props.userName}`}
-        aria-label={`${props.workspaceName}. You are ${props.userName}. Open account menu`}
+        title="Switch workspace"
+        aria-label={`${props.workspaceName}. Switch workspace`}
         aria-haspopup="menu"
         onClick={(e) => {
           const rect = e.currentTarget.getBoundingClientRect();
           setMenu({
             x: rect.left,
             y: rect.bottom + 4,
-            label: "Account",
+            label: "Workspaces",
             items: [
+              ...props.workspaces.map(
+                (ws): MenuEntry => ({
+                  label: ws.name,
+                  icon:
+                    ws.id === props.workspaceId ? (
+                      <Check size={16} aria-hidden="true" />
+                    ) : undefined,
+                  onSelect: () => props.onSwitchWorkspace(ws.id),
+                }),
+              ),
+              "separator",
               {
-                label: `Change your name (${props.userName})`,
-                icon: <UserRound size={16} aria-hidden="true" />,
-                onSelect: props.onRename,
+                label: "New workspace…",
+                icon: <Plus size={16} aria-hidden="true" />,
+                onSelect: props.onNewWorkspace,
               },
             ],
           });

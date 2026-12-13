@@ -118,6 +118,10 @@ export function listWorkspaces(): Promise<Workspace[]> {
   return invoke<Workspace[]>("list_workspaces");
 }
 
+export function createWorkspace(name: string): Promise<Workspace> {
+  return invoke<Workspace>("create_workspace", { name });
+}
+
 export function listNotes(workspaceId: Uuid, filter: NoteFilter): Promise<NoteMeta[]> {
   return invoke<NoteMeta[]>("list_notes", { workspaceId, filter });
 }

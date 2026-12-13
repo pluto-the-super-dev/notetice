@@ -7,6 +7,7 @@ import { displayTitle } from "../lib/format";
 import {
   createFolder,
   createNote,
+  createWorkspace,
   deleteFolder,
   deleteNote,
   duplicateNote,
@@ -76,6 +77,7 @@ import { TabBar } from "./TabBar";
 const SEARCH_DELAY_MS = 120;
 const SAVE_UI_DELAY_MS = 300;
 const TOAST_MS = 5000;
+const WORKSPACE_SETTING = "ui.workspace";
 const SIDEBAR_SETTING = "ui.sidebar_collapsed";
 const TABS_SETTING = "ui.tabs";
 const EXPANDED_SETTING = "ui.expanded_folders";
@@ -130,9 +132,67 @@ export function MainWindow() {
     );
   }
   return (
-    <WorkspaceWindow
+    <WorkspaceHost
       profile={{ userId: profile.userId, name: profile.name }}
       onProfile={setProfileState}
+    />
+  );
+}
+
+/** Knows every workspace and which one is open; the window below is rebuilt when it changes. */
+function WorkspaceHost(props: {
+  profile: { userId: Uuid; name: string };
+  onProfile: (profile: Profile) => void;
+}) {
+  const [workspaces, setWorkspaces] = useState<Workspace[] | null>(null);
+  const [currentId, setCurrentId] = useState<Uuid | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    Promise.all([listWorkspaces(), getSettings()])
+      .then(([list, settings]) => {
+        setWorkspaces(list);
+        const last = settings[WORKSPACE_SETTING];
+        setCurrentId((list.find((w) => w.id === last) ?? list[0])?.id ?? null);
+      })
+      .catch((err: unknown) => setError(errorMessage(err)));
+  }, []);
+
+  const open = useCallback(async (id: Uuid) => {
+    await flushAll(); // Edits still in flight belong to the workspace being left.
+    setCurrentId(id);
+    await setSetting(WORKSPACE_SETTING, id);
+  }, []);
+
+  const create = useCallback(
+    async (name: string) => {
+      const ws = await createWorkspace(name);
+      setWorkspaces((list) => [...(list ?? []), ws]);
+      await open(ws.id);
+    },
+    [open],
+  );
+
+  const workspace = workspaces?.find((w) => w.id === currentId);
+  if (error) {
+    return (
+      <div className="name-sheet">
+        <p className="name-error" role="alert">
+          note-tice! could not start: {error}
+        </p>
+      </div>
+    );
+  }
+  if (!workspaces || !workspace) return <div className="name-sheet" data-tauri-drag-region />;
+  return (
+    <WorkspaceWindow
+      key={workspace.id}
+      profile={props.profile}
+      onProfile={props.onProfile}
+      workspace={workspace}
+      workspaces={workspaces}
+      onSwitchWorkspace={(id) => void open(id)}
+      onCreateWorkspace={create}
     />
   );
 }
@@ -140,9 +200,14 @@ export function MainWindow() {
 function WorkspaceWindow(props: {
   profile: { userId: Uuid; name: string };
   onProfile: (profile: Profile) => void;
+  workspace: Workspace;
+  workspaces: Workspace[];
+  onSwitchWorkspace: (id: Uuid) => void;
+  onCreateWorkspace: (name: string) => Promise<void>;
 }) {
   const me = props.profile.userId;
-  const [workspace, setWorkspace] = useState<Workspace | null>(null);
+  const workspace = props.workspace;
+  const tabsSetting = `${TABS_SETTING}.${workspace.id}`;
   const [notes, setNotes] = useState<NoteMeta[]>([]);
   const [trash, setTrash] = useState<NoteMeta[]>([]);
   const [folders, setFolders] = useState<Folder[]>([]);
@@ -167,6 +232,7 @@ function WorkspaceWindow(props: {
     nonce: number;
   } | null>(null);
   const [renaming, setRenaming] = useState(false);
+  const [namingWorkspace, setNamingWorkspace] = useState(false);
   // Bumped to reopen the active note's editor from storage (see openInboxItem).
   const [editorReload, setEditorReload] = useState(0);
   // Comment authors resolve against the latest members without re-creating the editor.
@@ -192,14 +258,16 @@ function WorkspaceWindow(props: {
     getSettings()
       .then((s) => {
         setSidebarCollapsed(s[SIDEBAR_SETTING] === "true");
-        setTabs(parseTabs(s[TABS_SETTING]));
+        // Tabs were one global list before workspaces could be switched; the first one inherits it.
+        const legacy = props.workspaces[0]?.id === workspace.id ? s[TABS_SETTING] : undefined;
+        setTabs(parseTabs(s[tabsSetting] ?? legacy));
         setExpanded(new Set(parseIdList(s[EXPANDED_SETTING])));
         setCollapsedSections(new Set(parseIdList(s[SECTIONS_SETTING]) as SectionId[]));
       })
       .catch(fail)
       .finally(() => setSettingsLoaded(true));
-  }, [fail]);
-  useSavedSetting(TABS_SETTING, serializeTabs(tabs), settingsLoaded, fail);
+  }, [fail, tabsSetting, workspace.id, props.workspaces]);
+  useSavedSetting(tabsSetting, serializeTabs(tabs), settingsLoaded, fail);
   useSavedSetting(EXPANDED_SETTING, JSON.stringify([...expanded]), settingsLoaded, fail);
   useSavedSetting(SECTIONS_SETTING, JSON.stringify([...collapsedSections]), settingsLoaded, fail);
 
@@ -227,13 +295,7 @@ function WorkspaceWindow(props: {
     };
   }, []);
 
-  useEffect(() => {
-    listWorkspaces()
-      .then((ws) => setWorkspace(ws[0] ?? null))
-      .catch(fail);
-  }, [fail]);
-
-  const workspaceId = workspace?.id ?? null;
+  const workspaceId = workspace.id;
 
   const reload = useCallback(async () => {
     if (!workspaceId) return;
@@ -694,7 +756,11 @@ function WorkspaceWindow(props: {
     >
       <div className="pane-slot" inert={sidebarCollapsed}>
         <Sidebar
-          workspaceName={workspace?.name ?? ""}
+          workspaceName={workspace.name}
+          workspaces={props.workspaces}
+          workspaceId={workspace.id}
+          onSwitchWorkspace={props.onSwitchWorkspace}
+          onNewWorkspace={() => setNamingWorkspace(true)}
           query={query}
           onQuery={setQuery}
           hits={hits}
@@ -813,6 +879,21 @@ function WorkspaceWindow(props: {
               setRenaming(false);
               report("Name changed.");
             }}
+          />
+        </div>
+      )}
+      {namingWorkspace && (
+        <div className="name-overlay">
+          <NameSheet
+            initial=""
+            text={{
+              title: "New workspace",
+              help: "A workspace keeps its own notes, folders and people. You can switch between them from the name at the top of the sidebar.",
+              label: "Workspace name",
+              save: "Create",
+            }}
+            onCancel={() => setNamingWorkspace(false)}
+            onSave={props.onCreateWorkspace}
           />
         </div>
       )}

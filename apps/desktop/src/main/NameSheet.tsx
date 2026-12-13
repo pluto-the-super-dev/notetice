@@ -7,6 +7,8 @@ interface NameSheetProps {
   /** First launch has no way out; renaming can be cancelled. */
   onCancel?: () => void;
   onSave: (name: string) => Promise<void>;
+  /** Overrides for asking something other than the user's own name. */
+  text?: { title: string; help: string; label: string; save: string };
 }
 
 /**
@@ -41,14 +43,14 @@ export function NameSheet(props: NameSheetProps) {
           <LogoMark size={28} />
         </span>
         <h1 id="name-title" className="name-title">
-          {props.onCancel ? "Change your name" : "What should we call you?"}
+          {props.text?.title ?? (props.onCancel ? "Change your name" : "What should we call you?")}
         </h1>
         <p className="name-help" id="name-help">
-          Your name appears on your notes and comments when you share a workspace. It stays on this
-          device until you sync.
+          {props.text?.help ??
+            "Your name appears on your notes and comments when you share a workspace. It stays on this device until you sync."}
         </p>
         <label className="visually-hidden" htmlFor="name-input">
-          Your name
+          {props.text?.label ?? "Your name"}
         </label>
         <input
           id="name-input"
@@ -57,8 +59,8 @@ export function NameSheet(props: NameSheetProps) {
           autoFocus
           value={name}
           maxLength={80}
-          autoComplete="name"
-          placeholder="Your name"
+          autoComplete={props.text ? "off" : "name"}
+          placeholder={props.text?.label ?? "Your name"}
           aria-describedby={error ? "name-help name-error" : "name-help"}
           aria-invalid={error ? true : undefined}
           onChange={(e) => setName(e.target.value)}
@@ -78,7 +80,7 @@ export function NameSheet(props: NameSheetProps) {
             </button>
           )}
           <button type="submit" className="button button-primary" disabled={!trimmed || saving}>
-            {saving ? "Saving…" : props.onCancel ? "Save" : "Continue"}
+            {saving ? "Saving…" : (props.text?.save ?? (props.onCancel ? "Save" : "Continue"))}
           </button>
         </div>
       </form>
