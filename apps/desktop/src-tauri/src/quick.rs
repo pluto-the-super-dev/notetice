@@ -136,6 +136,25 @@ mod tests {
         assert!(parse_shortcut("Alt+NotAKey").is_err());
     }
 
+    /// The Settings panel sends the browser's `KeyboardEvent.code`; it must parse here.
+    #[test]
+    fn accepts_what_the_settings_panel_sends() {
+        for text in [
+            "Alt+Shift+KeyN",
+            "Ctrl+Cmd+Space",
+            "Ctrl+Digit1",
+            "Alt+ArrowUp",
+            "Shift+F5",
+            "Ctrl+Backquote",
+        ] {
+            assert!(parse_shortcut(text).is_ok(), "{text}");
+        }
+        assert_eq!(
+            parse_shortcut("Alt+Shift+KeyN").unwrap(),
+            parse_shortcut(DEFAULT_SHORTCUT).unwrap()
+        );
+    }
+
     #[test]
     fn accepts_other_modifier_spellings() {
         assert_eq!(
