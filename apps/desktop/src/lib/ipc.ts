@@ -109,6 +109,7 @@ export interface ExportFile {
 
 /** Header carrying the document ID of a binary `apply_local_update` request. */
 export const DOC_ID_HEADER = "notetice-doc-id";
+export const ORIGIN_HEADER = "notetice-origin";
 
 export function getAppInfo(): Promise<AppInfo> {
   return invoke<AppInfo>("app_info");
@@ -148,9 +149,13 @@ export async function loadDoc(docId: Uuid): Promise<Uint8Array> {
 }
 
 /** Sends a Yjs v1 update from the editor as a raw binary body. */
-export function applyLocalUpdate(docId: Uuid, update: Uint8Array): Promise<NoteMeta> {
+export function applyLocalUpdate(
+  docId: Uuid,
+  update: Uint8Array,
+  origin: string,
+): Promise<NoteMeta> {
   return invoke<NoteMeta>("apply_local_update", update, {
-    headers: { [DOC_ID_HEADER]: docId },
+    headers: { [DOC_ID_HEADER]: docId, [ORIGIN_HEADER]: origin },
   });
 }
 
@@ -301,6 +306,18 @@ export function onNotesChanged(
   handler: (payload: { workspaceId: Uuid }) => void,
 ): Promise<UnlistenFn> {
   return listen<{ workspaceId: Uuid }>("notes-changed", (event) => handler(event.payload));
+}
+
+export interface DocUpdateEvent {
+  docId: Uuid;
+  update: number[];
+  /** The `NoteSync` instance that made the edit (see `applyLocalUpdate`). */
+  origin: string;
+}
+
+/** Edits to any note made in another window (and, from Phase 3, on other devices). */
+export function onDocUpdate(handler: (event: DocUpdateEvent) => void): Promise<UnlistenFn> {
+  return listen<DocUpdateEvent>("doc-remote-update", (event) => handler(event.payload));
 }
 
 /** Commands from the native application menu (see src-tauri/src/menu.rs). */

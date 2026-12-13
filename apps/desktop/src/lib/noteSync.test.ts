@@ -28,12 +28,12 @@ function type(sync: NoteSync, text: string): void {
 describe("NoteSync", () => {
   const base = storedDoc("Hello");
   let sent: Uint8Array[];
-  let apply: ReturnType<typeof vi.fn<(id: string, u: Uint8Array) => Promise<NoteMeta>>>;
+  let apply: ReturnType<typeof vi.fn<(id: string, u: Uint8Array, o: string) => Promise<NoteMeta>>>;
 
   beforeEach(() => {
     vi.useFakeTimers();
     sent = [];
-    apply = vi.fn<(id: string, u: Uint8Array) => Promise<NoteMeta>>(async (_id, u) => {
+    apply = vi.fn<(id: string, u: Uint8Array, o: string) => Promise<NoteMeta>>(async (_id, u) => {
       sent.push(u);
       return {} as NoteMeta;
     });
@@ -42,7 +42,19 @@ describe("NoteSync", () => {
     vi.useRealTimers();
   });
 
-  const open = () => NoteSync.open("doc", { apply, load: async () => base });
+  let push: (update: Uint8Array, origin: string) => void;
+  let unwatch: ReturnType<typeof vi.fn<() => void>>;
+  const open = () => {
+    unwatch = vi.fn<() => void>();
+    return NoteSync.open("doc", {
+      apply,
+      load: async () => base,
+      watch: async (_id, handler) => {
+        push = handler;
+        return unwatch;
+      },
+    });
+  };
 
   it("loads stored state without sending it back", async () => {
     const sync = await open();
@@ -74,6 +86,31 @@ describe("NoteSync", () => {
     sync.applyRemote(Y.encodeStateAsUpdate(other, before));
     await vi.advanceTimersByTimeAsync(FLUSH_DELAY_MS * 2);
     expect(apply).not.toHaveBeenCalled();
+  });
+
+  it("applies updates pushed from another window and stops watching on close", async () => {
+    const sync = await open();
+    const other = new Y.Doc();
+    Y.applyUpdate(other, base);
+    const before = Y.encodeStateVector(other);
+    other.getXmlFragment(NOTE_FRAGMENT).insert(1, [new Y.XmlText("!")]);
+    push(Y.encodeStateAsUpdate(other, before), "someone-else");
+    expect(sync.fragment.toString()).toBe("Hello!");
+    await vi.advanceTimersByTimeAsync(FLUSH_DELAY_MS * 2);
+    expect(apply).not.toHaveBeenCalled();
+    await sync.close();
+    expect(unwatch).toHaveBeenCalledOnce();
+  });
+
+  it("ignores its own updates coming back", async () => {
+    const sync = await open();
+    type(sync, "!");
+    await vi.advanceTimersByTimeAsync(FLUSH_DELAY_MS);
+    const own = apply.mock.calls[0];
+    push(own?.[1] as Uint8Array, own?.[2] as string);
+    expect(sync.fragment.toString()).toBe("Hello!");
+    await vi.advanceTimersByTimeAsync(FLUSH_DELAY_MS * 2);
+    expect(apply).toHaveBeenCalledTimes(1);
   });
 
   it("close flushes pending edits immediately", async () => {

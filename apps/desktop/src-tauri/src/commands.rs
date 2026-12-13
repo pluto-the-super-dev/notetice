@@ -13,10 +13,13 @@ use tauri::ipc::{InvokeBody, Request, Response};
 use tauri::{AppHandle, Emitter, State};
 use uuid::Uuid;
 
+use crate::quick;
 use crate::state::AppState;
 
 /// Header carrying the document ID for binary `apply_local_update` requests.
 pub const DOC_ID_HEADER: &str = "notetice-doc-id";
+/// Header identifying the editor instance that sent an `apply_local_update` request.
+pub const ORIGIN_HEADER: &str = "notetice-origin";
 /// Settings that the frontend may not change.
 /// The user ID never changes; the name goes through `set_profile` so membership stays in step.
 const READ_ONLY_SETTINGS: &[&str] = &[
@@ -58,6 +61,27 @@ struct NotesChanged {
 fn notes_changed(app: &AppHandle, workspace_id: Uuid) {
     if let Err(err) = app.emit("notes-changed", NotesChanged { workspace_id }) {
         tracing::warn!(error = %err, "failed to emit notes-changed");
+    }
+}
+
+/// Payload of the `doc-remote-update` event. `origin` identifies the editor instance that made
+/// the edit (the `notetice-origin` header); that instance already has the update and ignores it.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DocUpdate {
+    doc_id: Uuid,
+    update: Vec<u8>,
+    origin: String,
+}
+
+fn doc_updated(app: &AppHandle, origin: &str, doc_id: Uuid, update: &[u8]) {
+    let payload = DocUpdate {
+        doc_id,
+        update: update.to_vec(),
+        origin: origin.to_owned(),
+    };
+    if let Err(err) = app.emit("doc-remote-update", payload) {
+        tracing::warn!(error = %err, "failed to emit doc-remote-update");
     }
 }
 
@@ -140,8 +164,10 @@ pub async fn apply_local_update(
         .and_then(|v| v.to_str().ok())
         .ok_or_else(|| CommandError::from(format!("missing {DOC_ID_HEADER} header")))?;
     let doc_id = Uuid::parse_str(doc_id)?;
+    let origin = header(&request, ORIGIN_HEADER)?;
     let before = state.store().get_note(doc_id)?;
     let note = state.store().apply_local_update(doc_id, update)?;
+    doc_updated(&app, origin, doc_id, update);
     if note.updated_at != before.updated_at {
         notes_changed(&app, note.workspace_id);
     }
@@ -354,9 +380,17 @@ pub async fn get_settings(state: State<'_, AppState>) -> CmdResult<BTreeMap<Stri
 }
 
 #[tauri::command]
-pub async fn set_setting(state: State<'_, AppState>, key: String, value: String) -> CmdResult<()> {
+pub async fn set_setting(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    key: String,
+    value: String,
+) -> CmdResult<()> {
     if READ_ONLY_SETTINGS.contains(&key.as_str()) {
         return Err(CommandError::from(format!("setting {key} is read-only")));
+    }
+    if key == quick::SHORTCUT_KEY {
+        quick::change_shortcut(&app, &value)?;
     }
     Ok(state.store().set_setting(&key, &value)?)
 }

@@ -8,6 +8,7 @@ import {
   Plus,
   RotateCcw,
   Search,
+  Settings,
   Trash2,
   UserRound,
 } from "lucide-react";
@@ -29,6 +30,8 @@ import { InboxList } from "./InboxList";
 import { LogoMark } from "./LogoMark";
 import { type AddingFolder, NoteTree } from "./NoteTree";
 import { MOD, type NoteActions, noteMenu } from "./noteActions";
+import { SettingsPanel } from "./SettingsPanel";
+import { useDismiss } from "./useDismiss";
 
 export type SectionId = "pinned" | "inbox" | "folders";
 
@@ -87,7 +90,10 @@ export function Sidebar(props: SidebarProps) {
   const { query, onQuery, searchRef, actions, collapsedSections, onSection } = props;
   const [adding, setAdding] = useState<AddingFolder | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
-  const [panel, setPanel] = useState<{ kind: "trash" | "profile"; anchor: DOMRect } | null>(null);
+  const [panel, setPanel] = useState<{
+    kind: "trash" | "profile" | "settings";
+    anchor: DOMRect;
+  } | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
   const closePanel = useCallback(() => setPanel(null), []);
   const resultsRef = useRef<HTMLUListElement>(null);
@@ -390,6 +396,19 @@ export function Sidebar(props: SidebarProps) {
         <button
           type="button"
           className="nav-item"
+          aria-expanded={panel?.kind === "settings"}
+          aria-haspopup="dialog"
+          onClick={(e) => {
+            const anchor = e.currentTarget.getBoundingClientRect();
+            setPanel((p) => (p?.kind === "settings" ? null : { kind: "settings", anchor }));
+          }}
+        >
+          <Settings size={16} aria-hidden="true" />
+          <span className="nav-label">Settings</span>
+        </button>
+        <button
+          type="button"
+          className="nav-item"
           aria-expanded={panel?.kind === "trash"}
           aria-haspopup="dialog"
           onClick={(e) => {
@@ -418,6 +437,7 @@ export function Sidebar(props: SidebarProps) {
             onClose={closePanel}
           />
         )}
+        {panel?.kind === "settings" && <SettingsPanel anchor={panel.anchor} onClose={closePanel} />}
         {panel?.kind === "trash" && (
           <TrashPanel
             anchor={panel.anchor}
@@ -442,27 +462,6 @@ export function Sidebar(props: SidebarProps) {
       )}
     </aside>
   );
-}
-
-/** Closes a popover panel on an outside click, and returns focus where it came from. */
-function useDismiss(ref: RefObject<HTMLElement | null>, onClose: () => void) {
-  useEffect(() => {
-    const returnTo = document.activeElement as HTMLElement | null;
-    ref.current?.querySelector<HTMLElement>("button")?.focus();
-    const onPointer = (e: PointerEvent) => {
-      const target = e.target as Element;
-      // The Trash button toggles the panel itself.
-      if (!ref.current?.contains(target) && !target.closest?.("[aria-haspopup='dialog']")) {
-        onClose();
-      }
-    };
-    window.addEventListener("pointerdown", onPointer, true);
-    return () => {
-      window.removeEventListener("pointerdown", onPointer, true);
-      const lost = document.activeElement === document.body || document.activeElement === null;
-      if (lost && returnTo?.isConnected) returnTo.focus();
-    };
-  }, [ref, onClose]);
 }
 
 /** Who you are and who shares this workspace, above the Profile button. */
