@@ -6,7 +6,7 @@ import {
   useExtensionState,
   useThreads,
 } from "@blocknote/react";
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { liveThreads } from "../lib/threadStore";
 
 const GAP = 8;
@@ -16,7 +16,8 @@ const GAP = 8;
  * (like Notion), instead of BlockNote's popover. Cards that would overlap are pushed down. The
  * thread whose text is clicked opens for replies. Rendered inside BlockNoteView for its context.
  */
-export function MarginThreads() {
+export function MarginThreads(props: { open: boolean; onOpen: () => void }) {
+  const { open, onOpen } = props;
   const editor = useBlockNoteEditor();
   const comments = useExtension(CommentsExtension);
   const selectedId = useExtensionState(CommentsExtension, {
@@ -24,6 +25,27 @@ export function MarginThreads() {
     selector: (state) => state.selectedThreadId ?? null,
   });
   const threads = liveThreads(useThreads(), false).filter((t) => !t.resolved);
+  const selectedRef = useRef(selectedId);
+  selectedRef.current = selectedId;
+
+  // Selecting a thread (clicking its text, or the Inbox) shows the column if it was hidden.
+  useEffect(() => {
+    if (selectedId && !open) onOpen();
+  }, [selectedId, open, onOpen]);
+
+  // A caret on a line that holds a comment highlights that comment; leaving the line clears it.
+  useEffect(
+    () =>
+      editor.onSelectionChange(() => {
+        const node = window.getSelection()?.anchorNode;
+        const at = node instanceof Element ? node : node?.parentElement;
+        if (!at || !editor.domElement?.contains(at)) return;
+        const line = at.closest(".bn-block-content");
+        const id = line?.querySelector("[data-bn-thread-id]")?.getAttribute("data-bn-thread-id");
+        if ((id ?? null) !== selectedRef.current) comments.selectThread(id ?? undefined);
+      }),
+    [editor, comments],
+  );
   const columnRef = useRef<HTMLDivElement>(null);
   const [tops, setTops] = useState<ReadonlyMap<string, number>>(new Map());
 
@@ -67,7 +89,7 @@ export function MarginThreads() {
     };
   }, [editor, place]);
 
-  if (threads.length === 0) return null;
+  if (threads.length === 0 || !open) return null;
   return (
     <div className="margin-threads" ref={columnRef}>
       {threads.map((thread) => (

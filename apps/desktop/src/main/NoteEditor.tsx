@@ -8,7 +8,7 @@ import {
   SuggestionMenuController,
   useCreateBlockNote,
 } from "@blocknote/react";
-import { MessageSquare, Pin, RotateCcw, Trash2 } from "lucide-react";
+import { MessageSquare, PanelRight, Pin, RotateCcw, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { attachmentUrl, resolveFileUrl } from "../lib/attachments";
 import {
@@ -79,7 +79,10 @@ export function NoteEditor(props: NoteEditorProps) {
     () => (sync ? new NoteThreadStore(userId, sync.doc.getMap(THREADS_MAP)) : null),
     [sync, userId],
   );
-  const commentCount = useCommentCount(threadStore);
+  const counts = useCommentCount(threadStore);
+  const commentCount = counts.total;
+  const [marginOpen, setMarginOpen] = useMarginOpen();
+  const showMargin = marginOpen && counts.inline > 0;
 
   useEffect(() => {
     let alive = true;
@@ -164,6 +167,20 @@ export function NoteEditor(props: NoteEditorProps) {
                 <MessageSquare size={16} aria-hidden="true" />
                 {commentCount > 0 && <span className="comment-count-number">{commentCount}</span>}
               </button>
+              {counts.inline > 0 && (
+                <button
+                  type="button"
+                  className="icon-button"
+                  aria-pressed={marginOpen}
+                  aria-label={
+                    marginOpen ? "Hide comments in the margin" : "Show comments in the margin"
+                  }
+                  title={marginOpen ? "Hide margin comments" : "Show margin comments"}
+                  onClick={() => setMarginOpen(!marginOpen)}
+                >
+                  <PanelRight size={16} aria-hidden="true" />
+                </button>
+              )}
               <button
                 type="button"
                 className="icon-button"
@@ -202,7 +219,7 @@ export function NoteEditor(props: NoteEditorProps) {
           if (!trashed) focusEndOnClickBelow(e, editorRef.current);
         }}
       >
-        <div className="editor-sheet">
+        <div className={showMargin ? "editor-sheet has-margin" : "editor-sheet"}>
           <div className="title-row" ref={titleRowRef}>
             {!trashed && <RegMark state={saveState} />}
             <textarea
@@ -239,6 +256,8 @@ export function NoteEditor(props: NoteEditorProps) {
               user={props.user}
               resolveUsers={props.resolveUsers}
               focusThread={props.focusThread}
+              marginOpen={marginOpen}
+              onOpenMargin={() => setMarginOpen(true)}
             />
           ) : null}
         </div>
@@ -256,19 +275,33 @@ function showPageComments(compose: boolean) {
 }
 
 /** Open (unresolved, not deleted) threads of a note, inline and page-level. */
-function useCommentCount(store: NoteThreadStore | null): number {
-  const [count, setCount] = useState(0);
+function useCommentCount(store: NoteThreadStore | null): { total: number; inline: number } {
+  const [count, setCount] = useState({ total: 0, inline: 0 });
   useEffect(() => {
     if (!store) return;
-    const update = (threads: ReturnType<NoteThreadStore["getThreads"]>) =>
-      setCount(
-        [...liveThreads(threads, true), ...liveThreads(threads, false)].filter((t) => !t.resolved)
-          .length,
-      );
+    const update = (threads: ReturnType<NoteThreadStore["getThreads"]>) => {
+      const open = (page: boolean) => liveThreads(threads, page).filter((t) => !t.resolved).length;
+      const inline = open(false);
+      setCount({ total: inline + open(true), inline });
+    };
     update(store.getThreads());
     return store.subscribe(update);
   }, [store]);
   return count;
+}
+
+const MARGIN_SETTING = "ui.comments_margin";
+
+/** Whether the margin comment column is shown; remembered across notes and restarts. */
+function useMarginOpen(): [boolean, (open: boolean) => void] {
+  const [open, setOpen] = useState(() => localStorage.getItem(MARGIN_SETTING) !== "closed");
+  return [
+    open,
+    (value) => {
+      localStorage.setItem(MARGIN_SETTING, value ? "open" : "closed");
+      setOpen(value);
+    },
+  ];
 }
 
 /**
@@ -381,6 +414,8 @@ function BlockEditor(props: {
   user: { id: Uuid; name: string };
   resolveUsers: (ids: string[]) => Promise<User[]>;
   focusThread: FocusThread;
+  marginOpen: boolean;
+  onOpenMargin: () => void;
 }) {
   const { workspaceId, onError, threadStore, resolveUsers } = props;
   const userName = props.user.name;
@@ -442,7 +477,7 @@ function BlockEditor(props: {
     >
       {/* Our own margin cards replace the floating thread; the composer stays BlockNote's. */}
       <FloatingComposerController />
-      <MarginThreads />
+      <MarginThreads open={props.marginOpen} onOpen={props.onOpenMargin} />
       <PageComments
         store={threadStore}
         editable={props.editable}
