@@ -585,6 +585,17 @@ pub trait SyncTransport: Send + Sync {
 
 Ikon kecil di sidebar dan jendela cepat: *Tersinkron*, *Menyinkron…*, *Menunggu folder*, *Ada masalah (klik untuk detail)*. Halaman pengaturan menampilkan daftar perangkat dan kapan terakhir terlihat.
 
+### 7.11 Lampiran (bagian 3.7)
+
+Bagian 7.1–7.10 hanya menyinkronkan dokumen CRDT. Lampiran (gambar, file) belum tercakup: metadatanya (`id`, `hash`, `name`, `mime`, `size`) kini hanya ada di tabel SQLite `attachments`, dan filenya di `<data dir>/attachments/<hh>/<hash>`. Perangkat lain tidak akan tahu nama maupun tipe file itu.
+
+Rencana (dikerjakan terakhir, setelah sinkron dokumen stabil):
+
+- Metadata lampiran pindah ke map `attachments` di dokumen meta; tabel `attachments` menjadi cache turunan yang ikut dibangun ulang oleh `index::rebuild`.
+- Blob ditulis ke `devices/<device_id>/attachments/<hash>` (atomik, tidak pernah diubah). Perangkat lain menyalin blob yang belum dimilikinya dan memverifikasi hash blake3.
+- Lampiran yang belum tiba tampil sebagai "belum tersedia".
+- Compaction tidak menghapus blob yang masih direferensikan.
+
 ---
 
 ## 8. API Tauri (Commands & Events)
@@ -636,7 +647,7 @@ Ikon kecil di sidebar dan jendela cepat: *Tersinkron*, *Menyinkron…*, *Menungg
 ### Fase 0 — Fondasi
 - [ ] Amankan nama: organisasi GitHub, domain, crates.io/npm
 - [x] Cargo workspace + aplikasi Tauri v2 + React/Vite
-- [ ] CI (GitHub Actions): `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, lint & typecheck frontend, build macOS
+- [x] CI (GitHub Actions): `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, lint & typecheck frontend, build macOS
 - [x] Pilih lisensi, `CONTRIBUTING.md`, keputusan CLA (lihat bagian 12) — MIT OR Apache-2.0 + DCO, lihat `docs/adr/0002`
 
 ### Fase 1 — Aplikasi lokal
@@ -677,11 +688,19 @@ Catatan Fase 1: UI menampilkan satu workspace ("Personal", dibuat otomatis); fol
 **Selesai bila:** dari aplikasi apa pun, pintasan → (pilih halaman) → ketik → Enter → teks tersimpan di halaman itu dalam < 1 detik.
 
 ### Fase 3 — Sinkronisasi folder
-- [ ] Format `.ntc` + parser + tes fuzz
-- [ ] `FolderTransport`: tulis, baca, compaction
-- [ ] SyncEngine: outbox, cursor, watcher + polling
-- [ ] UI: pilih folder, gabung workspace, status sinkron, daftar perangkat
-- [ ] Panduan pengguna berbagi folder (Google Drive, Dropbox, iCloud, Syncthing)
+
+Dipecah menjadi 7 bagian kecil; tiap bagian punya branch dan PR sendiri.
+
+- [ ] 3.1 Format `.ntc`: encoder/decoder, tes properti, spesifikasi publik `docs/sync-format.md`
+  - [x] encoder + parser + tes (`notetice-sync::format`)
+  - [x] spesifikasi `docs/sync-format.md`
+  - [ ] target fuzz sudah ada di `crates/notetice-sync/fuzz`, tetapi belum pernah dijalankan (perlu `cargo-fuzz` + nightly)
+- [ ] 3.2 ADR trait transport (sinkron) + `FolderTransport`: tulis atomik, baca, compaction
+- [ ] 3.3 API sinkron di `notetice-core`: outbox, terapkan update dari perangkat lain, kursor, snapshot awal
+- [ ] 3.4 `SyncEngine::sync_once` + tes konvergensi multi-perangkat (proptest)
+- [ ] 3.5 Integrasi Tauri: thread latar, watcher + polling, command sync, gabung workspace
+- [ ] 3.6 UI: ikon status, panel Sync di Settings, daftar perangkat; panduan berbagi folder (Google Drive, Dropbox, iCloud, Syncthing)
+- [ ] 3.7 Sinkron lampiran (lihat 7.11)
 
 **Selesai bila:** dua perangkat + satu anggota tim mengedit catatan yang sama saat offline, lalu online, dan semua berakhir dengan isi identik.
 

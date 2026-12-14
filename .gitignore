@@ -20,3 +20,9 @@ apps/desktop/src-tauri/gen/schemas/
 
 # Local tool output
 .playwright-cli/
+
+# cargo-fuzz
+/crates/notetice-sync/fuzz/target/
+/crates/notetice-sync/fuzz/corpus/
+/crates/notetice-sync/fuzz/artifacts/
+/crates/notetice-sync/fuzz/Cargo.lock
