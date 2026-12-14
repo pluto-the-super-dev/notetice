@@ -672,7 +672,7 @@ Catatan Fase 1: UI menampilkan satu workspace ("Personal", dibuat otomatis); fol
 ### Fase 2 — Jendela cepat
 - [x] Jendela `quick` + pintasan global yang bisa diubah
 - [x] Tampilan pin + checklist interaktif + input catatan cepat langsung ke halaman yang dipilih
-- [ ] Ikon tray/menu bar, single-instance
+- [x] Ikon tray/menu bar, single-instance
 
 **Selesai bila:** dari aplikasi apa pun, pintasan → (pilih halaman) → ketik → Enter → teks tersimpan di halaman itu dalam < 1 detik.
 
