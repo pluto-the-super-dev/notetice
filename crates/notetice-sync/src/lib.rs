@@ -2,9 +2,33 @@
 //!
 //! This crate must not depend on Tauri so it can be tested on its own.
 
+pub mod format;
+
 /// Errors produced by `notetice-sync`.
 #[derive(Debug, thiserror::Error)]
-pub enum Error {}
+pub enum Error {
+    /// The file is shorter than its header, footer, or records say; usually still syncing.
+    #[error("sync file is truncated")]
+    Truncated,
+    /// The file does not start with the `NTCE` magic.
+    #[error("not a note-tice! sync file")]
+    BadMagic,
+    /// The file was written by a newer version of the format.
+    #[error("sync file format version {0} is newer than this app supports; update the app")]
+    UnsupportedVersion(u16),
+    /// The file uses flags this build cannot handle (encryption or compression).
+    #[error("sync file uses unsupported flags {0:#06x}")]
+    UnsupportedFlags(u16),
+    /// The footer does not match the contents; usually still syncing.
+    #[error("sync file checksum mismatch")]
+    Checksum,
+    /// The checksum is valid but the contents are not a well-formed file.
+    #[error("malformed sync file: {0}")]
+    Malformed(&'static str),
+    /// A payload or the record count does not fit the format's 32-bit fields.
+    #[error("too much data for one sync file")]
+    TooLarge,
+}
 
 /// Convenience result type for `notetice-sync`.
 pub type Result<T> = std::result::Result<T, Error>;

@@ -9,7 +9,12 @@ authors.workspace = true
 
 [dependencies]
 notetice-core.workspace = true
+blake3.workspace = true
 thiserror.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
 
 [lints]
 workspace = true
