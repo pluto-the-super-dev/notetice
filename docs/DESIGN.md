@@ -502,40 +502,22 @@ Spesifikasi ini juga dipublikasikan di `docs/sync-format.md` agar pihak lain bis
 ### 7.4 Trait transport
 
 ```rust
-use async_trait::async_trait;
-use std::collections::HashMap;
-use uuid::Uuid;
-
-pub struct UpdateRecord {
-    pub doc_id: Uuid,
-    pub doc_kind: DocKind,
-    pub payload: Vec<u8>,
-}
-
-pub struct IncomingBatch {
-    pub source_device: Uuid,
-    pub seq: u64,
-    pub records: Vec<UpdateRecord>,
-}
-
-#[async_trait]
 pub trait SyncTransport: Send + Sync {
-    /// Tulis satu batch update milik perangkat ini. Mengembalikan seq file.
-    async fn push(&self, workspace: Uuid, records: Vec<UpdateRecord>) -> anyhow::Result<u64>;
+    /// Tulis file update berikutnya milik perangkat ini. `seq` dari `sync_out_state` (milik engine).
+    fn push(&self, workspace: Uuid, seq: u64, records: &[Record]) -> Result<()>;
 
-    /// Ambil batch dari perangkat lain yang lebih baru dari cursor masing-masing.
-    async fn pull(
-        &self,
-        workspace: Uuid,
-        cursors: &HashMap<Uuid, u64>,
-    ) -> anyhow::Result<Vec<IncomingBatch>>;
+    /// Ambil file perangkat lain yang lebih baru dari cursor masing-masing.
+    /// File yang gagal validasi menghentikan perangkat itu dan dilaporkan di `Pull::issues`.
+    fn pull(&self, workspace: Uuid, cursors: &HashMap<Uuid, u64>) -> Result<Pull>;
 
-    /// Ringkas update lama perangkat ini menjadi snapshot.
-    async fn compact(&self, workspace: Uuid, snapshot: Vec<UpdateRecord>) -> anyhow::Result<()>;
+    /// Tulis snapshot pada `seq`, lalu hapus file lama milik perangkat ini.
+    fn compact(&self, workspace: Uuid, seq: u64, snapshot: &[Record]) -> Result<()>;
 }
 ```
 
-> **Pertanyaan terbuka (Fase 3):** async fn di trait sudah stabil di Rust, tetapi trait ini dipakai sebagai `dyn SyncTransport`, yang belum didukung oleh async fn bawaan. Putuskan antara `async_trait`, `trait-variant`, atau generic, lalu catat sebagai ADR.
+`Record` ada di `notetice_sync::format`; `Pull { batches: Vec<IncomingBatch>, issues: Vec<Issue> }`.
+
+> **Keputusan (Fase 3.2):** trait dibuat **sinkron**; engine berjalan di thread latar, dan transport jaringan memakai `block_on` di dalam implementasinya. `seq` dipegang engine dan harus lebih besar dari semua file milik perangkat itu. Lihat `docs/adr/0003-sync-transport-trait.md`.
 
 `FolderTransport` adalah implementasi pertama. Transport lain (LAN, Google Drive API, PocketBase, layanan berbayar) mengimplementasikan trait yang sama.
 
@@ -695,7 +677,7 @@ Dipecah menjadi 7 bagian kecil; tiap bagian punya branch dan PR sendiri.
   - [x] encoder + parser + tes (`notetice-sync::format`)
   - [x] spesifikasi `docs/sync-format.md`
   - [ ] target fuzz sudah ada di `crates/notetice-sync/fuzz`, tetapi belum pernah dijalankan (perlu `cargo-fuzz` + nightly)
-- [ ] 3.2 ADR trait transport (sinkron) + `FolderTransport`: tulis atomik, baca, compaction
+- [x] 3.2 ADR trait transport (sinkron) + `FolderTransport`: tulis atomik, baca, compaction
 - [ ] 3.3 API sinkron di `notetice-core`: outbox, terapkan update dari perangkat lain, kursor, snapshot awal
 - [ ] 3.4 `SyncEngine::sync_once` + tes konvergensi multi-perangkat (proptest)
 - [ ] 3.5 Integrasi Tauri: thread latar, watcher + polling, command sync, gabung workspace
